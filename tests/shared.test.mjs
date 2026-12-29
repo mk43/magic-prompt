@@ -12,13 +12,12 @@ import { samePrompts } from '../src/host/prompt-file-io.ts'
 import { MAX_PROMPTS_BYTES, parsePromptsJson, serializePrompts } from '../src/host/prompts-file.ts'
 import { createPromptsService } from '../src/host/service.ts'
 import { DEFAULT_SHARED_PROMPTS } from '../src/host/shared-default.ts'
-import { LEGACY_SHARED_FILE, SHARED_FILE } from '../src/host/shared-store.ts'
+import { SHARED_FILE } from '../src/host/shared-store.ts'
 import { FileWriteError } from '../src/host/text-file.ts'
 import { entry, file } from './support/prompts.mjs'
 import { snapshotTree, withTempDir } from './support/temp.mjs'
 
 const SHARED = SHARED_FILE
-const LEGACY_SHARED = LEGACY_SHARED_FILE
 const SETTINGS = 'settings.json'
 const DEFAULT_TOTAL = 113
 /** 插件自带的默认内容写成文件时的规整 JSON。 */
@@ -430,116 +429,6 @@ test('载入默认：同一秒里已有同名备份时顺延一秒，不覆盖�
     )
     assert.equal(await readFile(sharedPath, 'utf8'), DEFAULT_TEXT)
     assert.equal((await readdir(data)).length, 3)
-  })
-})
-
-test('载入默认：只有旧版 shared.md 时先迁移成 shared.json，再按迁移后的内容确认与覆盖', async () => {
-  await withTempDir('shared', async (root) => {
-    const { data, sharedPath, call } = await fixture(root)
-    const legacy = '## 甲\n标签: 一, 二\n正文甲\n\ntips:\n提示甲\n\n## 乙\n正文乙\n'
-    const migrated = file([entry('甲', '正文甲', '提示甲', ['一', '二']), entry('乙', '正文乙')])
-    await writeFile(join(data, LEGACY_SHARED), legacy)
-
-    // 第一次调用（不带 confirm）：队列里先迁移，再确认；迁移不改写原有条目的内容。
-    const asked = await call('load-default-shared')
-    assert.deepEqual(asked, {
-      status: 'confirm',
-      path: sharedPath,
-      existing: 2,
-      total: DEFAULT_TOTAL,
-      backup: '',
-    })
-    assert.equal(await readFile(sharedPath, 'utf8'), migrated)
-    const names = (await readdir(data)).sort()
-    assert.equal(names.length, 2)
-    assert.equal(names[0], SHARED)
-    assert.match(names[1], /^shared\.md\.bak-\d{8}-\d{6}$/)
-    assert.equal(await readFile(join(data, names[1]), 'utf8'), legacy, '旧文件原样留作备份')
-
-    // 第二次调用（带 confirm）：覆盖 shared.json，旧文件的备份不动。
-    const done = await call('load-default-shared', { confirm: true })
-    assert.equal(done.status, 'overwritten')
-    assert.equal(done.existing, 2)
-    assert.match(done.backup, /^shared\.json\.bak-\d{8}-\d{6}$/)
-    assert.equal(await readFile(sharedPath, 'utf8'), DEFAULT_TEXT)
-    assert.equal(await readFile(join(data, names[1]), 'utf8'), legacy)
-  })
-})
-
-test('载入默认：旧版 shared.md 迁移失败时不写任何内容，抛 SHARED_FILE_BROKEN 并说明原因', async () => {
-  await withTempDir('shared', async (root) => {
-    const { data, call } = await fixture(root)
-    const legacy = '## 甲\n正文甲\n'
-    await writeFile(join(data, LEGACY_SHARED), legacy)
-    const before = await snapshotTree(data)
-    // 目录只读：写不出 shared.json，迁移失败。
-    await chmod(data, 0o500)
-    try {
-      for (const input of [{}, { confirm: true }]) {
-        await assert.rejects(
-          () => call('load-default-shared', input),
-          (error) => {
-            assert.ok(error instanceof SharedFileBrokenError)
-            assert.equal(error.code, 8)
-            assert.equal(error.codeName, 'SHARED_FILE_BROKEN')
-            assert.equal(
-              error.details.message,
-              messages.legacyNotMigrated(
-                LEGACY_SHARED,
-                SHARED,
-                messages.fileWriteFailed(SHARED, 'EACCES'),
-              ),
-            )
-            return true
-          },
-        )
-      }
-    } finally {
-      await chmod(data, 0o700)
-    }
-    assert.deepEqual(await snapshotTree(data), before, '只有旧文件，没有 shared.json，也没有备份')
-  })
-})
-
-test('载入默认：旧版 shared.md 格式错时报旧文件名，不写任何文件', async () => {
-  await withTempDir('shared', async (root) => {
-    const { data, call } = await fixture(root)
-    await writeFile(join(data, LEGACY_SHARED), '没有小节\n')
-    const before = await snapshotTree(data)
-    await assert.rejects(
-      () => call('load-default-shared', { confirm: true }),
-      (error) => {
-        assert.ok(error instanceof SharedFileBrokenError)
-        assert.equal(error.code, 8)
-        assert.equal(
-          error.details.message,
-          messages.sharedBroken(messages.fileNoHeading(LEGACY_SHARED)),
-        )
-        return true
-      },
-    )
-    assert.deepEqual(await snapshotTree(data), before)
-  })
-})
-
-test('载入默认：shared.json 在时忽略旧版 shared.md，旧文件一个字节都不动', async () => {
-  await withTempDir('shared', async (root) => {
-    const { data, sharedPath, call } = await fixture(root)
-    const legacy = '## 旧\n旧正文\n'
-    const original = file([entry('新', '新正文')])
-    await writeFile(sharedPath, original)
-    await writeFile(join(data, LEGACY_SHARED), legacy)
-    const asked = await call('load-default-shared')
-    assert.deepEqual(asked, {
-      status: 'confirm',
-      path: sharedPath,
-      existing: 1,
-      total: DEFAULT_TOTAL,
-      backup: '',
-    })
-    assert.equal(await readFile(sharedPath, 'utf8'), original)
-    assert.equal(await readFile(join(data, LEGACY_SHARED), 'utf8'), legacy)
-    assert.deepEqual((await readdir(data)).sort(), [LEGACY_SHARED, SHARED].sort())
   })
 })
 

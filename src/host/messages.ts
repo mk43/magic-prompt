@@ -49,17 +49,6 @@ export const messages = {
       : `${name} 第 ${position} 条提示词字段不合法。`,
   filePromptUnknownKey: (name: string, position: number, key: string): string =>
     `${name} 第 ${position} 条提示词里有不认识的字段 ${key}。`,
-  legacyVerifyFailed: (name: string): string => `回读的 ${name} 与刚写出的内容不一致。`,
-  legacyRollbackFailed: (name: string, code: string): string =>
-    `没能删除刚写入的 ${name}（${code || '未知错误'}），目录里同时留着新旧两个文件。`,
-  legacyRenameFailed: (legacy: string, code: string): string =>
-    `没能把 ${legacy} 改名为备份（${code || '未知错误'}）。`,
-  legacyBackupBusy: (legacy: string): string =>
-    `连续 60 个备份文件名都被占用，没法给 ${legacy} 起备份名。`,
-  legacyNotMigrated: (legacy: string, name: string, reason: string): string =>
-    `${legacy} 还没迁移成 ${name}（${reason}），这次没有写入任何内容。`,
-  fileNoHeading: (name: string): string => `${name} 里没有以 "## " 开头的小节标题。`,
-  fileEmptyTitle: (name: string, line: number): string => `${name} 第 ${line} 行的小节标题为空。`,
   fileWriteFailed: (name: string, code: string): string =>
     `${name} 写入失败（${code || '未知错误'}），已有内容保持不变。`,
   fileTooLargeAfterWrite: (name: string, bytes: number, limit: number): string =>

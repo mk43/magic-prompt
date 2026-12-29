@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer'
 import { currentPlatform, pathOf } from './environment.ts'
 import { promptId } from './ids.ts'
 import { messages } from './messages.ts'
-import { loadPromptFile, readPromptsFile } from './prompt-file-io.ts'
+import { readPromptFile } from './prompt-file-io.ts'
 import type { PromptFileRead } from './prompt-file-io.ts'
 import type { NormalizedPrompt } from './prompts-file.ts'
 import { MAX_PROMPTS_BYTES, serializePrompts } from './prompts-file.ts'
@@ -10,8 +10,6 @@ import { enqueueWrite, FileWriteError, writeTextFile } from './text-file.ts'
 
 /** 我的提示词文件名；HOME DATA 目录里按约定固定。 */
 export const PROMPTS_FILE = 'prompts.json'
-/** 0.0.4 及以前的文件名；只在迁移成 prompts.json 时读它。 */
-export const LEGACY_PROMPTS_FILE = 'prompts.md'
 
 export type { PromptFileRead as PromptsFileRead } from './prompt-file-io.ts'
 
@@ -56,17 +54,8 @@ export function createPromptsStore(path: string): PromptsStore {
   const directory = pathOf(currentPlatform()).dirname(path)
 
   async function load(signal: AbortSignal): Promise<NormalizedPrompt[]> {
-    const current = await loadPromptFile(PROMPTS_FILE, LEGACY_PROMPTS_FILE, path, signal)
+    const current = await readPromptFile(PROMPTS_FILE, path, signal)
     if (current.missing) return []
-    if (current.legacy)
-      throw new PromptsStoreFailure({
-        kind: 'broken',
-        message: messages.legacyNotMigrated(
-          LEGACY_PROMPTS_FILE,
-          PROMPTS_FILE,
-          current.legacy.reason,
-        ),
-      })
     if (!current.readable)
       throw new PromptsStoreFailure({ kind: 'broken', message: current.problem })
     return current.prompts
@@ -110,7 +99,7 @@ export function createPromptsStore(path: string): PromptsStore {
   return {
     path,
     read: (signal: AbortSignal): Promise<PromptFileRead> =>
-      readPromptsFile(PROMPTS_FILE, LEGACY_PROMPTS_FILE, path, signal),
+      readPromptFile(PROMPTS_FILE, path, signal),
 
     create(prompt: NormalizedPrompt, signal: AbortSignal): Promise<{ id: string; total: number }> {
       return enqueueWrite(path, async () => {

@@ -3,7 +3,6 @@
  *
  * 内容随插件发布，以结构化常量内嵌，运行时不再读任何文件；序列化、备份与回读校验在
  * shared-store.ts。agent 侧仍然不写 shared.json。
- * 改这份内容时同步更新 docs/magic-prompt-impl.md 里记录的条数与字节数。
  */
 import type { NormalizedPrompt } from './prompts-file.ts'
 

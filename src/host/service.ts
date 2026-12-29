@@ -42,15 +42,10 @@ import type { ResolvedPaths } from './environment.ts'
 import { pathOf } from './environment.ts'
 import { promptId } from './ids.ts'
 import { messages } from './messages.ts'
-import { readPromptsFile } from './prompt-file-io.ts'
+import { readPromptFile } from './prompt-file-io.ts'
 import { normalizePrompt } from './prompts-file.ts'
 import type { PromptsStore } from './prompts-store.ts'
-import {
-  createPromptsStore,
-  LEGACY_PROMPTS_FILE,
-  PROMPTS_FILE,
-  PromptsStoreFailure,
-} from './prompts-store.ts'
+import { createPromptsStore, PROMPTS_FILE, PromptsStoreFailure } from './prompts-store.ts'
 import {
   normalizeQuick,
   QUICK_FILE,
@@ -59,12 +54,7 @@ import {
   writeQuickFile,
 } from './quick.ts'
 import { checkSettings, createSettingsStore, SettingsWriteError } from './settings.ts'
-import {
-  createSharedStore,
-  LEGACY_SHARED_FILE,
-  SHARED_FILE,
-  SharedStoreFailure,
-} from './shared-store.ts'
+import { createSharedStore, SHARED_FILE, SharedStoreFailure } from './shared-store.ts'
 import type { SharedStoreHooks } from './shared-store.ts'
 import { createStateStore, emptyRefresh, type StatsEntry } from './state-store.ts'
 
@@ -194,9 +184,8 @@ export function createPromptsService(
             problem: snapshot.problem || messages.homeDataNotAbsolute,
             statsProblem: stats.problem,
           }
-        const file = await readPromptsFile(
+        const file = await readPromptFile(
           PROMPTS_FILE,
-          LEGACY_PROMPTS_FILE,
           path.join(snapshot.homeDataResolved, PROMPTS_FILE),
           options.signal,
         )
@@ -281,7 +270,7 @@ export function createPromptsService(
         const sharedPath = path.join(snapshot.homeDataResolved, SHARED_FILE)
         const dynamicPath = path.join(snapshot.homeDataResolved, DYNAMIC_FILE)
         const [shared, dynamic] = await Promise.all([
-          readPromptsFile(SHARED_FILE, LEGACY_SHARED_FILE, sharedPath, options.signal),
+          readPromptFile(SHARED_FILE, sharedPath, options.signal),
           readDynamicFile(dynamicPath, options.signal),
         ])
         return {

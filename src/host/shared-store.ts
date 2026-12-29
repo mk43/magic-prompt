@@ -5,7 +5,6 @@ import { errorCode, messages } from './messages.ts'
 import {
   BackupNameError,
   freeBackupName,
-  loadPromptFile,
   readPromptFile,
   samePrompts,
 } from './prompt-file-io.ts'
@@ -16,8 +15,6 @@ import { enqueueWrite, FileWriteError, writeTextFile } from './text-file.ts'
 
 /** 共享提示词文件名；HOME DATA 目录里按约定固定。 */
 export const SHARED_FILE = 'shared.json'
-/** 0.0.4 及以前的文件名；只在迁移成 shared.json 时读它。 */
-export const LEGACY_SHARED_FILE = 'shared.md'
 
 /** 载入默认内容的三种结果：文件不存在已直接写入；文件存在等面板确认；确认后已备份并覆盖。 */
 export type LoadDefaultStatus = 'written' | 'confirm' | 'overwritten'
@@ -175,16 +172,7 @@ export function createSharedStore(
       }
       const total = fallback.prompts.length
       return enqueueWrite(path, async () => {
-        const current = await loadPromptFile(SHARED_FILE, LEGACY_SHARED_FILE, path, signal)
-        if (current.legacy)
-          throw new SharedStoreFailure({
-            kind: 'broken',
-            message: messages.legacyNotMigrated(
-              LEGACY_SHARED_FILE,
-              SHARED_FILE,
-              current.legacy.reason,
-            ),
-          })
+        const current = await readPromptFile(SHARED_FILE, path, signal)
         if (current.missing) {
           // 写入失败由原子写入自己保证不留痕迹，这里不回滚；只有写完之后的校验失败才删掉刚写入的文件。
           await writeDefault(fallback.text)

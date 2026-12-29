@@ -1,4 +1,4 @@
-// magic-prompt 1.0.1：由 scripts/build.mjs 生成，请勿手改。
+// magic-prompt 1.1.0：由 scripts/build.mjs 生成，请勿手改。
 window.__ModuleLoader__.load({ id: "magic-prompt", factory: (require) => {
 var module = { exports: {} }; var exports = module.exports;
 "use strict";
@@ -215,6 +215,8 @@ var copy = {
    * 建任务指令的任务名与频率是固定的，删任务指令点名同一个任务名，并要求 Bot 回报结果。
    * 建任务指令里不写数据目录的路径：目录由用户在设置里配置，Bot 运行时从 read-refresh-context
    * 返回的 homeDataResolved 取；目录不可用时按 homeDataCheck 的说明结束。
+   * 检索给出 A 搜索工具 / B 浏览器 / C 抓取固定入口 / D 无联网 四种方案，按能力优先级取第一种可用者；
+   * 写入区分「成功但无新条目」「检索失败」与「自动刷新关闭」三种语义。
    */
   schedule: {
     taskName: "刷新 magic-prompt 动态提示词",
@@ -225,27 +227,36 @@ var copy = {
 
 每次到点请按下面步骤执行：
 
-1. 调用 magic_hprompt__agent__read_hrefresh_hcontext 读取设置。
+1. 调用 magic_prompt_read_refresh_context 读取设置。
    - 记下返回里的 homeDataResolved，它是数据目录解析后的绝对路径。后面各步提到的「数据目录」都指这个值，不要写死路径。
    - 如果 homeDataCheck.status 既不是 ok 也不是 missing，说明数据目录不可用：用一句话告诉我它的 message，然后结束，不做后面的步骤。
-   - 如果 autoRefresh 为 false：调用 magic_hprompt__agent__write_hdynamic，prompts 传空数组，message 写「自动刷新已关闭，跳过」，ok 省略，然后结束，不做后面的步骤。
+   - 如果 autoRefresh 为 false：调用 magic_prompt_write_dynamic，省略 prompts（不要传 prompts），ok 传 true，message 写「自动刷新已关闭，跳过」，然后结束，不做后面的步骤。
 2. 全网检索最近一年内新发布的、可直接复制使用的提示词，时间以运行当天往前推 12 个月为界：优先搜 Simon Willison、Ethan Mollick、Karpathy、Matt Pocock、Lauren Tan（土豆姐）的博客、X 帖和 GitHub，再搜知乎、掘金上最近一年的提示词分享。
+   按你实际可用的能力选一种检索方式，优先级从高到低：
+   - A 搜索工具：宿主提供网络搜索工具时，直接用它检索。
+   - B 浏览器：没有搜索工具但能用浏览器（browser use）操作网页时，用浏览器打开相关站点和页面，从页面内容里收集。
+   - C 抓取固定入口：两者都没有但能抓取网址时，逐个抓取这些固定入口的公开页面查看：https://simonwillison.net/ 、https://www.oneusefulthing.org/ 、https://github.com/search?q=prompts&type=repositories 、https://www.zhihu.com/search?type=content&q=提示词 、https://juejin.cn/search?query=提示词 。
+   - D 没有可用的联网方式（没有以上任何一种工具），按检索失败处理，不要编造任何条目。
+   - A、B、C 尝试后全部访问失败，同样按检索失败处理。
    - 只收「键入后就能直接使用」的提示词，不要观点文、教程和新闻。
    - 每条提示词必须有：可访问的原文链接、作者、发布日期；发布日期核实不到的不收，早于最近一年的也不收。
    - 正文用中文；原文是英文的翻译成中文，代码和专有名词保留原文。
    - 同一主题只收一条；已在数据目录下 shared.json 里出现过的不再收。
-3. 把结果交给 magic_hprompt__agent__write_hdynamic 写入：
+3. 把结果交给 magic_prompt_write_dynamic 写入：
    - 先把检索结果存成一个 JSON 文件（每条一个对象，字段同下），再照它填写工具参数；这个文件是下一步比对的基准。
-   - 每条填 title、text、tags、source、url、fetchedAt；tips 可选，写一句使用方法。
+   - 每条填 title、text、tags、source、url、fetchedAt；tips 可选，写一句使用方法；title、text、source 必填。
    - title 不超过 200 字符；text 不超过 8 KiB。
    - source 写作者名加平台，例如「Simon Willison 博客」；fetchedAt 用 ISO 8601 时间。
-   - 检索失败或一条都没收到时，prompts 传空数组，ok 省略，message 写明原因。
-4. 核对写入结果：用脚本读取数据目录下的 dynamic.json，把 prompts 里的 title、text、tags、source、url 与第 3 步的 JSON 文件逐字段比对。
-   - 正文是手抄进工具参数的，可能抄错；只要有一处不一致，就更正后重新整体写入，再比对一次，直到完全一致。
-   - 再调用 magic_hprompt__agent__read_hrefresh_hcontext，确认 refreshedAt 是刚才的时间、lastResult.ok 为 true。
-5. 结束后用一句话告诉我：这次写进了几条，来源分别是什么；如果有来源访问不了，也一并说明。
+   - 检索成功但一条合格的新提示词都没有时，prompts 传空数组，message 写「本次没有新的合格提示词」，ok 不要传。
+   - 检索失败时，省略 prompts（不要传 prompts），ok 传 false，message 写明失败原因和尝试过的方案。这时 dynamic.json 原有内容保持不变。
+4. 核对写入结果：
+   - 检索成功时，用脚本读取数据目录下的 dynamic.json，把 prompts 里的 title、text、tags、source、url 与第 3 步的 JSON 文件逐字段比对。
+     - 正文是手抄进工具参数的，可能抄错；只要有一处不一致，就更正后重新整体写入，再比对一次，直到完全一致。
+   - 检索失败时跳过比对。
+   - 再调用 magic_prompt_read_refresh_context，确认 refreshedAt 与 lastResult：成功时 refreshedAt 是刚才的时间、lastResult.ok 为 true；失败时 lastResult.ok 为 false、lastResult.message 是刚才写的原因。
+5. 结束后用一句话告诉我：这次用的是哪种检索方式（A 搜索工具 / B 浏览器 / C 抓取固定入口 / D 没有可用的联网方式）；写进了几条，来源分别是什么；如果有来源访问不了，也一并说明。
 
-不要修改数据目录下的 shared.json 和 prompts.json。`,
+不要修改数据目录下的 shared.json、prompts.json 和 quick.json。`,
     remove: `请帮我删除名为「刷新 magic-prompt 动态提示词」的定时任务。
 
 任务名：刷新 magic-prompt 动态提示词
@@ -345,47 +356,6 @@ var copy = {
       confirm: (existing, total) => `shared.json 已有 ${existing} 条。覆盖会先自动备份为 shared.json.bak-{时间戳}，再写入插件自带的 ${total} 条默认提示词。`,
       overwritten: (backup) => `已覆盖，原文件备份为 ${backup}。`
     }
-  }
-};
-var pageCopy = {
-  page: {
-    characters: (count) => `${count} 字`,
-    idLabel: "提示词 id",
-    openSource: (label) => `打开来源 ${label}`,
-    copied: (title) => `已复制「${title}」。`,
-    copiedWithUnfilled: (title, count) => `已复制「${title}」；其中 ${count} 个变量没填，已保留 {{原样}}。`,
-    /** 页面里开关下面的一句：这里不放指令，定时任务在 DSH 的输入框面板里建或删。 */
-    autoRefreshSub: "这里只保存开关；定时任务要在 DSH 输入框旁的 magic 面板里建或删。",
-    /** 设置文件、数据文件两块说明（只在页面里）。 */
-    savedTitle: "设置文件",
-    savedSub: "宿主侧的 settings.json，保存后写入这里。",
-    storeTitle: "数据文件",
-    storeNote: "前三个是提示词，dynamic.json 由 Bot 写入；quick.json 是快捷输入；state.json 只存提示词 id 与次数。",
-    storeUnavailable: "宿主没有提供可用的数据目录。",
-    stateLabel: "使用统计"
-  },
-  /** 复制前的变量填空对话框（只在页面里；DSH 浮层复制正文原样）。 */
-  fill: {
-    title: "填写变量",
-    intro: (title, count) => `「${title}」里有 ${count} 个变量；没填的会保留 {{原样}}。`,
-    label: (name) => `变量 ${name}`,
-    preview: "成品预览",
-    pending: (count) => `还有 ${count} 个变量没填，复制时会保留 {{原样}}。`,
-    done: "全部填好了。",
-    cancel: "取消",
-    confirm: "复制"
-  },
-  /** 列表下方的使用统计（只在页面里）。 */
-  stats: {
-    title: "使用统计",
-    note: "只记录提示词 id 与次数，不保存正文；数字按当前页签里每条的累计次数现算。",
-    copies: "复制总数",
-    inserts: "插入总数",
-    used: "用过的提示词",
-    empty: "还没有使用记录。",
-    count: (copies, inserts) => `复制 ${copies} · 插入 ${inserts}`,
-    lastUsed: (value) => `最后使用 ${value}`,
-    insertNote: "页面只记「复制」；「插入」由 DSH 输入框旁的 magic 面板记录。"
   }
 };
 
@@ -1235,53 +1205,6 @@ function fileRows(mine, pub, refreshedLabel, quick = null) {
 function autoRefreshTip(autoRefresh, refreshedLabel, requested) {
   return (autoRefresh ? copy.settings.autoOn : copy.settings.autoOff) + copy.settings.lastRefreshed(refreshedLabel) + (requested ? copy.settings.pendingRequest : "");
 }
-function httpLink(value) {
-  if (!value) return "";
-  try {
-    const url = new URL(value);
-    return url.protocol === "http:" || url.protocol === "https:" ? url.toString() : "";
-  } catch {
-    return "";
-  }
-}
-function cardLinks(pub) {
-  const links = /* @__PURE__ */ new Map();
-  for (const item of pub ? pub.dynamic.prompts : []) {
-    const link = httpLink(item.url);
-    if (link) links.set(item.id, link);
-  }
-  return links;
-}
-function countCharacters(text) {
-  return Array.from(text.trim()).length;
-}
-var TOP_ROWS = 10;
-function deriveStats(items, problem, usedAt) {
-  const base = { problem: "", totalCopies: 0, totalInserts: 0, usedPrompts: 0, top: [] };
-  if (problem) return { ...base, problem };
-  const used = items.filter((item) => item.copies + item.inserts > 0);
-  const top = [...used].sort(
-    (left, right) => right.copies + right.inserts - (left.copies + left.inserts) || left.id.localeCompare(right.id)
-  ).slice(0, TOP_ROWS).map((item) => ({
-    id: item.id,
-    title: item.title,
-    copies: item.copies,
-    inserts: item.inserts,
-    lastUsedAt: usedAt[item.id] ?? ""
-  }));
-  return {
-    ...base,
-    totalCopies: items.reduce((sum, item) => sum + item.copies, 0),
-    totalInserts: items.reduce((sum, item) => sum + item.inserts, 0),
-    usedPrompts: used.length,
-    top
-  };
-}
-function storePath(root, file, platform = "posix") {
-  if (!root) return "";
-  if (platform !== "win32") return root.endsWith("/") ? `${root}${file}` : `${root}/${file}`;
-  return /[\\/]$/.test(root) ? `${root.slice(0, -1)}\\${file}` : `${root}\\${file}`;
-}
 var PANEL_GEOMETRY = {
   maxHeight: 470,
   gap: 10,
@@ -1385,88 +1308,9 @@ function settled(promise) {
 function callOptions(signal) {
   return signal ? { signal } : void 0;
 }
-var FILL_PATTERN = /\{\{\s*([^{}\n]+?)\s*\}\}/g;
-function fillNames(text) {
-  const names = [];
-  for (const match of text.matchAll(FILL_PATTERN)) {
-    const name = match[1];
-    if (!names.includes(name)) names.push(name);
-  }
-  return names;
-}
-function unfilledCount(text, values) {
-  return fillNames(text).filter((name) => (values[name] ?? "").trim() === "").length;
-}
-function fillVariables(text, values) {
-  return text.replace(FILL_PATTERN, (raw, name) => {
-    const value = values[name] ?? "";
-    return value.trim() === "" ? raw : value;
-  });
-}
-function fillSegments(text) {
-  const segments = [];
-  let cursor = 0;
-  for (const match of text.matchAll(FILL_PATTERN)) {
-    const index = match.index ?? cursor;
-    if (index > cursor)
-      segments.push({
-        kind: "text",
-        value: text.slice(cursor, index),
-        raw: text.slice(cursor, index)
-      });
-    segments.push({ kind: "variable", value: match[1], raw: match[0] });
-    cursor = index + match[0].length;
-  }
-  if (cursor < text.length)
-    segments.push({ kind: "text", value: text.slice(cursor), raw: text.slice(cursor) });
-  return segments;
-}
-function settingsPreview(form) {
-  return JSON.stringify(
-    { format: 1, homeData: form.homeData, autoRefresh: form.autoRefresh },
-    null,
-    2
-  );
-}
-function StatsSection({ stats }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
-    "aside",
-    {
-      className: "mpc-stats",
-      role: "listitem",
-      "aria-label": pageCopy.stats.title,
-      "data-mpc-stats": "true",
-      children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("h5", { className: "mpc-stats-title", children: pageCopy.stats.title }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: "mpc-stats-note", children: pageCopy.stats.note }),
-        stats.problem ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: "mpc-stats-problem", role: "alert", children: stats.problem }) : null,
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("dl", { className: "mpc-facts", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("dt", { children: pageCopy.stats.copies }),
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("dd", { children: String(stats.totalCopies) })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("dt", { children: pageCopy.stats.inserts }),
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("dd", { children: String(stats.totalInserts) })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("dt", { children: pageCopy.stats.used }),
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("dd", { children: String(stats.usedPrompts) })
-          ] })
-        ] }),
-        stats.top.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("ol", { className: "mpc-rank", children: stats.top.map((row) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("li", { className: "mpc-rank-row", "data-mpc-rank": row.id, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "mpc-rank-title", children: row.title || row.id }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "mpc-rank-counts", children: pageCopy.stats.count(row.copies, row.inserts) }),
-          row.lastUsedAt ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "mpc-rank-time", children: pageCopy.stats.lastUsed(row.lastUsedAt) }) : null
-        ] }, row.id)) }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: "mpc-stats-empty", children: stats.problem ? "" : pageCopy.stats.empty }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: "mpc-stats-note", children: pageCopy.stats.insertNote })
-      ]
-    }
-  );
-}
 function MagicPanel(props) {
   const { tools, host, panelRef } = props;
-  const { embedded, insert, send, settle, requestClose } = host;
+  const { insert, send, settle, requestClose } = host;
   const floor = props.floor ?? 0;
   const detailRef = (0, import_react.useRef)(null);
   const tipsRef = (0, import_react.useRef)(null);
@@ -1476,7 +1320,6 @@ function MagicPanel(props) {
   const homeRef = (0, import_react.useRef)(null);
   const titleRef = (0, import_react.useRef)(null);
   const quickFirstRef = (0, import_react.useRef)(null);
-  const dialogRef = (0, import_react.useRef)(null);
   const loadDialogRef = (0, import_react.useRef)(null);
   const copiedTimer = (0, import_react.useRef)(null);
   const showTimer = (0, import_react.useRef)(null);
@@ -1484,10 +1327,8 @@ function MagicPanel(props) {
   const closeTimer = (0, import_react.useRef)(null);
   const dirtyRef = (0, import_react.useRef)(false);
   const formDirtyRef = (0, import_react.useRef)(false);
-  const reloadSeen = (0, import_react.useRef)(host.reloadKey);
   const navRef = (0, import_react.useRef)(false);
   const lastFocus = (0, import_react.useRef)("");
-  const skipFocus = (0, import_react.useRef)(embedded);
   const [tab, setTab] = (0, import_react.useState)("mine");
   const [mode, setMode] = (0, import_react.useState)("list");
   const [query, setQuery] = (0, import_react.useState)("");
@@ -1513,7 +1354,6 @@ function MagicPanel(props) {
   const [tipsFor, setTipsFor] = (0, import_react.useState)("");
   const [tipsBox, setTipsBox] = (0, import_react.useState)(null);
   const [naved, setNaved] = (0, import_react.useState)(false);
-  const [fill, setFill] = (0, import_react.useState)(null);
   const [loadingDefault, setLoadingDefault] = (0, import_react.useState)(false);
   const [confirmLoad, setConfirmLoad] = (0, import_react.useState)(null);
   const [quick, setQuick] = (0, import_react.useState)(null);
@@ -1655,15 +1495,6 @@ function MagicPanel(props) {
     void loadAll(controller.signal);
     return () => controller.abort();
   }, [host.sessionId, loadAll, closeTips]);
-  const reloadKey = host.reloadKey;
-  (0, import_react.useEffect)(() => {
-    if (reloadKey === void 0 || reloadKey === reloadSeen.current) return;
-    reloadSeen.current = reloadKey;
-    if (busy) return;
-    const controller = new AbortController();
-    void loadAll(controller.signal, true);
-    return () => controller.abort();
-  }, [reloadKey, busy, loadAll]);
   (0, import_react.useEffect)(() => {
     const timer = setTimeout(() => setNeedle(searchNeedle(query)), 120);
     return () => clearTimeout(timer);
@@ -1690,10 +1521,6 @@ function MagicPanel(props) {
   (0, import_react.useEffect)(() => {
     if (lastFocus.current === focusKey) return;
     lastFocus.current = focusKey;
-    if (skipFocus.current) {
-      skipFocus.current = false;
-      return;
-    }
     const fine = typeof window.matchMedia !== "function" || window.matchMedia("(pointer: fine)").matches;
     if (!fine) return;
     const target = quickEditing ? quickFirstRef.current : mode === "edit" ? titleRef.current : tab === "settings" ? homeRef.current : searchRef.current;
@@ -1702,7 +1529,6 @@ function MagicPanel(props) {
   const platform = settings ? settings.platform : "posix";
   const items = (0, import_react.useMemo)(() => cardsOf(tab, mine, pub, platform), [tab, mine, pub, platform]);
   const tags = (0, import_react.useMemo)(() => tagCounts(items), [items]);
-  const links = (0, import_react.useMemo)(() => embedded ? cardLinks(pub) : null, [embedded, pub]);
   const visible = (0, import_react.useMemo)(() => filterCards(items, tag, needle), [items, tag, needle]);
   const visibleNow = (0, import_react.useCallback)(
     () => filterCards(items, tag, searchNeedle(query)),
@@ -1849,7 +1675,7 @@ function MagicPanel(props) {
     [api]
   );
   const writeClipboard = (0, import_react.useCallback)(
-    async (item, text, unfilled) => {
+    async (item, text) => {
       try {
         if (!navigator.clipboard || !navigator.clipboard.writeText) {
           warn(copy.clipboard.unsupported, 2600);
@@ -1864,42 +1690,13 @@ function MagicPanel(props) {
       setCopied(item.id);
       if (copiedTimer.current) clearTimeout(copiedTimer.current);
       copiedTimer.current = setTimeout(() => setCopied(""), 900);
-      if (embedded)
-        good(
-          unfilled > 0 ? pageCopy.page.copiedWithUnfilled(item.title, unfilled) : pageCopy.page.copied(item.title)
-        );
     },
-    [record, warn, good, embedded]
+    [record, warn]
   );
   const copyCard = (0, import_react.useCallback)(
-    (item) => {
-      if (embedded && fillNames(item.text).length > 0) {
-        hideDetail();
-        closeTips();
-        setFill({ item, values: {} });
-        return;
-      }
-      return writeClipboard(item, item.text, 0);
-    },
-    [embedded, hideDetail, closeTips, writeClipboard]
+    (item) => writeClipboard(item, item.text),
+    [writeClipboard]
   );
-  const closeFill = (0, import_react.useCallback)(() => {
-    const node = dialogRef.current;
-    if (node && node.open && typeof node.close === "function") node.close();
-    setFill(null);
-  }, []);
-  (0, import_react.useEffect)(() => {
-    const node = fill ? dialogRef.current : null;
-    if (node && !node.open && typeof node.showModal === "function") node.showModal();
-  }, [fill]);
-  const confirmFill = () => {
-    if (!fill) return;
-    const left = unfilledCount(fill.item.text, fill.values);
-    const text = fillVariables(fill.item.text, fill.values);
-    const item = fill.item;
-    closeFill();
-    void writeClipboard(item, text, left);
-  };
   const commitInsert = (0, import_react.useCallback)(
     (item) => {
       if (!insert) return;
@@ -2135,7 +1932,6 @@ function MagicPanel(props) {
     try {
       const value = await api.saveSettings({ homeData, autoRefresh: form.autoRefresh });
       applySettings(value);
-      host.onSettingsSaved?.();
       const [m, p, q] = await Promise.all([
         settled(api.listMine()),
         settled(api.listPublic()),
@@ -2270,20 +2066,10 @@ function MagicPanel(props) {
   const keyHandler = (0, import_react.useRef)(() => {
   });
   keyHandler.current = (event) => {
-    if (embedded) {
-      const panel = panelRef.current;
-      const target = event.target;
-      if (!panel || !(target instanceof Node) || !panel.contains(target)) return;
-    }
     if (event.key === "Escape") {
       if (tipsFor) {
         event.preventDefault();
         closeTips();
-        return;
-      }
-      if (fill) {
-        event.preventDefault();
-        closeFill();
         return;
       }
       if (confirmLoad) {
@@ -2296,7 +2082,7 @@ function MagicPanel(props) {
       requestClose();
       return;
     }
-    if (fill || confirmLoad) return;
+    if (confirmLoad) return;
     if (quickEditing) {
       if (event.key === "Enter" && ctrlKey(event)) {
         event.preventDefault();
@@ -2371,13 +2157,6 @@ function MagicPanel(props) {
   const autoTip = autoRefreshTip(autoOn, refreshedLabel, requested);
   const pathRow = pathCheck(settings, form ? form.homeData : settings ? settings.homeData : "");
   const editing = mode === "edit" && editor !== null;
-  const stats = (0, import_react.useMemo)(() => {
-    if (!embedded || tab === "settings") return null;
-    const source = tab === "mine" ? mine ? mine.prompts : [] : pub ? [...pub.shared.prompts, ...pub.dynamic.prompts] : [];
-    const rowsNow = source.map((item) => ({ ...item, ...usage[item.id] ?? {} }));
-    const problem = (mine ? mine.statsProblem : "") || (pub ? pub.statsProblem : "");
-    return deriveStats(rowsNow, problem, usedAt);
-  }, [embedded, tab, mine, pub, usage, usedAt]);
   const tabs = TABS;
   const tabIndex = Math.max(
     0,
@@ -2730,15 +2509,11 @@ function MagicPanel(props) {
       ]
     }
   ) : null;
-  const cardText = (item) => embedded ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { children: fillSegments(item.text).map(
-    (segment, index) => segment.kind === "variable" ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("mark", { className: "mpc-var", children: segment.raw }, index) : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { children: segment.value }, index)
-  ) }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { children: item.text });
   const list = visible.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: "mpc-empty", children: items.length === 0 ? copy.empty : copy.noMatch }) : visible.map((item, index) => {
     const isArmed = armed === item.id;
     const counts = countsOf(item);
     const tipsOpen = tipsFor === item.id && item.tips !== "";
     const isAdded = addedIds.has(item.id);
-    const link = links ? links.get(item.id) ?? "" : "";
     return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
       "article",
       {
@@ -2861,14 +2636,7 @@ function MagicPanel(props) {
               ) : null
             ] })
           ] }),
-          cardText(item),
-          embedded ? (
-            /* 页面里卡片多一行：id 与字数，一眼能对上文件里的条目 */
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("p", { className: "mpc-card-line", "data-mpc-card-line": "true", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("code", { className: "mpc-id", title: pageCopy.page.idLabel, children: item.id }),
-              /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { children: pageCopy.page.characters(countCharacters(item.text)) })
-            ] })
-          ) : null,
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { children: item.text }),
           item.editable ? item.tags.length ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "mpc-card-tags", children: item.tags.map((name) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "mpc-tag", children: name }, name)) }) : null : (
             /* 公共卡片同一套版式：最下面一行是来源指示（shared 是锁形图标，文字只在悬停与无障碍标签里）加标签 */
             /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "mpc-card-foot", children: [
@@ -2881,17 +2649,6 @@ function MagicPanel(props) {
                   title: item.origin,
                   children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(LockIcon, {})
                 }
-              ) : link ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-                "a",
-                {
-                  className: "mpc-src mpc-link",
-                  href: link,
-                  target: "_blank",
-                  rel: "noreferrer noopener",
-                  "aria-label": pageCopy.page.openSource(item.origin),
-                  title: pageCopy.page.openSource(item.origin),
-                  children: item.origin
-                }
               ) : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "mpc-src", title: item.originTitle, children: item.origin }),
               item.tags.length ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "mpc-card-tags", children: item.tags.map((name) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "mpc-tag", children: name }, name)) }) : null
             ] })
@@ -2901,36 +2658,6 @@ function MagicPanel(props) {
       item.id
     );
   });
-  const fileSections = embedded && settings ? /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("section", { className: "mpc-sec", "data-mpc-page": "settings-files", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("h5", { className: "mpc-sec-title", children: pageCopy.page.savedTitle }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: "mpc-sec-sub", children: pageCopy.page.savedSub }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("ul", { className: "mpc-box mpc-files", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("li", { className: "mpc-file", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "mpc-file-head", children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("code", { className: "mpc-file-name", children: "settings.json" }) }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: "mpc-file-desc", children: settings.settingsPath })
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("li", { className: "mpc-file", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "mpc-file-head", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("code", { className: "mpc-file-name", children: "state.json" }),
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "mpc-pill", "data-write": "true", children: pageCopy.page.stateLabel })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: "mpc-file-desc", children: storePath(settings.settingsRoot, "state.json", platform) })
-        ] })
-      ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("code", { className: "mpc-json", children: settingsPreview(formOf(settings)) })
-    ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("section", { className: "mpc-sec", "data-mpc-page": "data-files", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("h5", { className: "mpc-sec-title", children: pageCopy.page.storeTitle }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: "mpc-sec-sub", children: pageCopy.page.storeNote }),
-      settings.homeDataResolved ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("ul", { className: "mpc-box mpc-files", children: [copy.files.mine, copy.files.shared, copy.files.dynamic, copy.files.quick].map(
-        (name) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("li", { className: "mpc-file", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "mpc-file-head", children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("code", { className: "mpc-file-name", children: name }) }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: "mpc-file-desc", children: storePath(settings.homeDataResolved, name, platform) })
-        ] }, name)
-      ) }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: "mpc-sec-sub", children: pageCopy.page.storeUnavailable })
-    ] })
-  ] }) : null;
   const settingsForm = /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
     "form",
     {
@@ -2983,7 +2710,7 @@ function MagicPanel(props) {
           ] }),
           /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("section", { className: "mpc-sec", children: [
             /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("h5", { className: "mpc-sec-title", children: copy.settings.autoRefreshLabel }),
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: "mpc-sec-sub", children: embedded ? pageCopy.page.autoRefreshSub : copy.settings.autoRefreshSub }),
+            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: "mpc-sec-sub", children: copy.settings.autoRefreshSub }),
             /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "mpc-box mpc-auto", children: [
               /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "mpc-auto-row", children: [
                 /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: "mpc-tip", "data-mpc-auto-tip": "true", "data-on": autoOn ? "true" : "false", children: autoTip }),
@@ -3045,8 +2772,7 @@ function MagicPanel(props) {
             ] }),
             /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: "mpc-file-desc", children: row.desc })
           ] }, row.name)) })
-        ] }),
-        fileSections
+        ] })
       ]
     }
   );
@@ -3107,7 +2833,7 @@ function MagicPanel(props) {
       ]
     }
   ) : null;
-  const body = quickEditing ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "mpc-fit", children: quickForm }) : editing ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "mpc-fit", children: editorForm }) : tab === "settings" ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "mpc-scroll", children: settingsForm }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+  const body = quickEditing ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "mpc-fit", children: quickForm }) : editing ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "mpc-fit", children: editorForm }) : tab === "settings" ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "mpc-scroll", children: settingsForm }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
     "div",
     {
       className: "mpc-list",
@@ -3116,56 +2842,10 @@ function MagicPanel(props) {
       "data-count": String(visible.length),
       ref: listRef,
       onScroll: onListScroll,
-      children: [
-        list,
-        stats ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(StatsSection, { stats }) : null
-      ]
+      children: list
     }
   );
   const foot = /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "mpc-foot", children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "mpc-hint", "data-tone": info.tone, "data-mpc-info": "true", children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "mpc-txt", title: info.text, children: info.text }) }) });
-  const fillNamesOf = fill ? fillNames(fill.item.text) : [];
-  const fillLeft = fill ? unfilledCount(fill.item.text, fill.values) : 0;
-  const fillDialog = fill ? /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
-    "dialog",
-    {
-      ref: dialogRef,
-      className: "mpc-dialog",
-      "aria-labelledby": "mpc-fill-title",
-      "data-mpc-fill": "true",
-      onCancel: (event) => {
-        event.preventDefault();
-        closeFill();
-      },
-      onClose: closeFill,
-      children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("h5", { className: "mpc-dialog-title", id: "mpc-fill-title", children: pageCopy.fill.title }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: "mpc-dialog-sub", children: pageCopy.fill.intro(fill.item.title, fillNamesOf.length) }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "mpc-fill-fields", children: fillNamesOf.map((name, index) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("label", { className: "mpc-field", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "mpc-field-label", children: pageCopy.fill.label(name) }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-            "input",
-            {
-              className: "mpc-input",
-              type: "text",
-              value: fill.values[name] ?? "",
-              autoFocus: index === 0,
-              "data-mpc-fill-field": name,
-              onChange: (event) => setFill(
-                (prev) => prev ? { ...prev, values: { ...prev.values, [name]: event.target.value } } : prev
-              )
-            }
-          )
-        ] }, name)) }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: "mpc-field-label", children: pageCopy.fill.preview }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "mpc-preview", children: fillVariables(fill.item.text, fill.values) }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { className: "mpc-fill-status", role: "status", "aria-live": "polite", children: fillLeft > 0 ? pageCopy.fill.pending(fillLeft) : pageCopy.fill.done }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "mpc-dialog-acts", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: "mpc-btn", onClick: closeFill, children: pageCopy.fill.cancel }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: "mpc-btn mpc-btn-primary", onClick: confirmFill, children: pageCopy.fill.confirm })
-        ] })
-      ]
-    }
-  ) : null;
   const loadDialog = confirmLoad ? /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
     "dialog",
     {
@@ -3237,25 +2917,10 @@ function MagicPanel(props) {
     filtersRow,
     /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "mpc-body", children: body }),
     foot,
-    fillDialog,
     loadDialog
   ] });
   return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
-    embedded ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-      "section",
-      {
-        ref: panelRef,
-        className: "mpc-root mpc-page",
-        role: "region",
-        "aria-label": copy.panelLabel,
-        "data-mpc-panel": "true",
-        "data-open": "1",
-        "data-embedded": "true",
-        "data-tab": tab,
-        "data-mode": quickEditing ? "quick-edit" : mode,
-        children: frame
-      }
-    ) : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
       "section",
       {
         ref: panelRef,
@@ -3264,7 +2929,6 @@ function MagicPanel(props) {
         "aria-label": copy.panelLabel,
         "data-mpc-panel": "true",
         "data-open": "1",
-        "data-embedded": "false",
         "data-tab": tab,
         "data-mode": quickEditing ? "quick-edit" : mode,
         children: frame
@@ -3293,8 +2957,7 @@ function PromptPanel(props) {
       exempt: (target) => {
         const trigger = triggerRef.current;
         return Boolean(trigger && trigger.contains(target)) || insideComposer(trigger, target);
-      },
-      embedded: false
+      }
     }),
     [sessionId, hostRef, triggerRef, guardRef, onClose, onRequestClose, canSend]
   );
@@ -3408,7 +3071,7 @@ function Trigger(props) {
 }
 
 // src/client/trigger.css
-var trigger_default = "/*\n * 贴输入框的 magic 面板样式（入口 src/ui/trigger.tsx）。\n * 布局是宽卡片版：面板左右与输入框对齐，不压暗会话（遮罩全透明，只负责点外面关闭），\n * 列表按卡片宽度自动分列，悬浮详情贴在卡片侧面。\n * 外框在四个视图里是同一套：表头（图标 + magic + 页签 + 当前视图的动作 + X）、\n * 快捷输入行（只在宿主能提交时）、筛选行（只在列表视图）、主体、底栏（只有统一的提示区）。\n * 字层：标题 14/600，副标题与说明 12/400，正文 13/400，文件名 13/600 等宽，状态 13/500。\n * 配色全部走宿主 token（--dsw-alias-*），不声明明暗方案：亮暗两套由宿主主题给出（#W19 裁定）。\n * 控件形态抄自宿主已渲染的控件（分段页签、图标按钮、主按钮、胶囊标签、开关、输入框、浮层阴影），\n * class 一律加 mpc- 前缀，与 src/ui/trigger*.tsx 一一对应，改名时两处一起改。\n */\n.mpc-root {\n  --mpc-text: var(--dsw-alias-label-primary, #0f1115);\n  --mpc-ink2: var(--dsw-alias-label-secondary, #61666b);\n  --mpc-ink3: var(--dsw-alias-label-tertiary, #81858c);\n  --mpc-ink4: var(--dsw-alias-label-caption, #adb2b8);\n  --mpc-line: var(--dsw-alias-border-l1, rgba(0, 0, 0, 0.04));\n  --mpc-line2: var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.1));\n  --mpc-line3: var(--dsw-alias-border-l3, rgba(0, 0, 0, 0.12));\n  --mpc-line4: var(--dsw-alias-border-l4, rgba(0, 0, 0, 0.16));\n  --mpc-panel: var(--dsw-alias-bg-base, #ffffff);\n  --mpc-raised: var(--dsw-alias-bg-layer-3, #ffffff);\n  --mpc-well: var(--dsw-alias-bg-module-platform, #f5f6f7);\n  --mpc-card: var(--dsw-alias-card-fill, #fafafa);\n  --mpc-card-hover: var(--dsw-alias-card-fill-hover, #f5f5f5);\n  --mpc-hover: var(--dsw-alias-interactive-bg-hover, rgba(38, 49, 72, 0.06));\n  --mpc-active: var(--dsw-alias-interactive-bg-active, rgba(38, 49, 72, 0.1));\n  --mpc-fill: var(--dsw-alias-button-primary-fill, #0f1115);\n  --mpc-fill-hover: var(--dsw-alias-button-primary-hover, #43454a);\n  --mpc-on-fill: var(--dsw-alias-label-primary-foreground, #ffffff);\n  --mpc-focus: var(--dsw-alias-state-business-primary, #4176e6);\n  --mpc-focus-weak: color-mix(in srgb, var(--mpc-focus) 22%, transparent);\n  --mpc-danger: var(--dsw-alias-state-error-primary, #ec1313);\n  --mpc-danger-weak: var(--dsw-alias-interactive-bg-hover-danger, rgba(236, 19, 19, 0.05));\n  --mpc-good: color-mix(\n    in srgb,\n    var(--dsw-alias-state-success-primary, #22c55e) 62%,\n    var(--mpc-text)\n  );\n  --mpc-good-weak: color-mix(\n    in srgb,\n    var(--dsw-alias-state-success-primary, #22c55e) 12%,\n    transparent\n  );\n  --mpc-warn: color-mix(in srgb, var(--dsw-alias-state-warn-label, #dd8629) 66%, var(--mpc-text));\n  --mpc-warn-weak: color-mix(in srgb, var(--dsw-alias-state-warn-label, #dd8629) 12%, transparent);\n  /* 浮层阴影与宿主一致：0.5px 描边 + 两层很淡的投影，亮暗共用一套 */\n  --mpc-shadow: var(\n    --dsw-elevation-prominent,\n    0 0 0 0.5px var(--mpc-line2),\n    0 3px 8px 0 rgba(0, 0, 0, 0.04),\n    0 0 20px 0 rgba(0, 0, 0, 0.05)\n  );\n  color: var(--mpc-text);\n  font-size: 13px;\n  line-height: 1.5;\n}\n.mpc-trigger {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 28px;\n  height: 28px;\n  padding: 0;\n  border: 0;\n  border-radius: var(--dsw-radius-sm, 8px);\n  background: transparent;\n  color: var(--mpc-ink2);\n  font: inherit;\n  font-size: 12px;\n  line-height: 1;\n  white-space: nowrap;\n  cursor: pointer;\n}\n.mpc-trigger svg {\n  width: 15px;\n  height: 15px;\n  flex: none;\n}\n@media (hover: hover) {\n  .mpc-trigger:hover {\n    background: var(--mpc-hover);\n    color: var(--mpc-text);\n  }\n}\n.mpc-trigger[data-open='true'] {\n  background: var(--mpc-active);\n  color: var(--mpc-text);\n}\n.mpc-trigger:focus-visible {\n  outline: var(--dsw-focus-ring-width, 2px) solid var(--mpc-focus);\n  outline-offset: 1px;\n}\n/* 遮罩只负责「点面板外关闭」：全透明，不改会话背景（用户 2026-12-14 要求） */\n.mpc-scrim {\n  position: fixed;\n  left: 0;\n  right: 0;\n  top: 0;\n  z-index: 1;\n  background: transparent;\n  animation: mpc-fade 0.14s ease-out;\n}\n.mpc-pop {\n  position: fixed;\n  z-index: 2;\n  container: mpc-pop / inline-size;\n  box-sizing: border-box;\n  display: flex;\n  flex-direction: column;\n  overflow: hidden;\n  overscroll-behavior: contain;\n  border: 1px solid var(--mpc-line2);\n  border-radius: var(--dsw-radius-xl, 20px);\n  background: var(--mpc-panel);\n  box-shadow: var(--mpc-shadow);\n  animation: mpc-rise 0.16s ease-out;\n}\n/* 第一段：表头。图标、名字、页签在四个视图里位置不变；右侧是当前视图的动作、分隔线、X */\n.mpc-head {\n  flex: none;\n  display: flex;\n  align-items: center;\n  gap: 10px;\n  box-sizing: border-box;\n  height: 48px;\n  padding: 0 10px 0 14px;\n  border-bottom: 1px solid var(--mpc-line2);\n}\n.mpc-head > svg {\n  flex: none;\n  width: 16px;\n  height: 16px;\n}\n.mpc-pop-title {\n  flex: none;\n  min-width: 0;\n  font-size: 14px;\n  font-weight: 600;\n  line-height: 20px;\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n}\n/* 分段页签：轨道 + 滑块 + 等分页签，形态抄宿主的 SegmentedTabs（sm） */\n.mpc-tabs {\n  --mpc-tabs-inset: 2px;\n  position: relative;\n  flex: none;\n  display: grid;\n  grid-auto-flow: column;\n  grid-auto-columns: minmax(0, 1fr);\n  margin-left: 4px;\n  padding: var(--mpc-tabs-inset);\n  border-radius: calc(var(--dsw-radius-md, 12px) + var(--mpc-tabs-inset));\n  background: var(--mpc-well);\n}\n.mpc-tabs-ind {\n  position: absolute;\n  inset: var(--mpc-tabs-inset) auto var(--mpc-tabs-inset) var(--mpc-tabs-inset);\n  box-sizing: border-box;\n  border: 0.5px solid var(--mpc-line3);\n  border-radius: var(--dsw-radius-md, 12px);\n  background: var(--mpc-raised);\n  transition: transform 0.18s ease;\n  pointer-events: none;\n}\n.mpc-tab {\n  position: relative;\n  justify-content: center;\n  height: 30px;\n  padding: 0 16px;\n  border: 0;\n  border-radius: var(--dsw-radius-md, 12px);\n  background: transparent;\n  color: var(--mpc-ink2);\n  font: inherit;\n  font-size: 14px;\n  line-height: 20px;\n  white-space: nowrap;\n  cursor: pointer;\n}\n@media (hover: hover) {\n  .mpc-tab:hover {\n    color: var(--mpc-text);\n  }\n}\n.mpc-tab[aria-selected='true'] {\n  color: var(--mpc-text);\n  font-weight: 500;\n}\n.mpc-tab:focus-visible {\n  outline: none;\n  text-decoration: underline;\n  text-decoration-thickness: 1px;\n  text-underline-offset: 4px;\n}\n/* 表头右侧：当前视图的动作（图标按钮与主按钮都高 28，和 X 等高），与 X 之间一条短竖线 */\n.mpc-head-acts {\n  flex: none;\n  display: flex;\n  align-items: center;\n  gap: 4px;\n  margin-left: auto;\n}\n.mpc-head-acts .mpc-icon {\n  width: 28px;\n  height: 28px;\n}\n.mpc-head-acts .mpc-btn {\n  height: 28px;\n}\n.mpc-head-sep {\n  flex: none;\n  width: 1px;\n  height: 16px;\n  background: var(--mpc-line2);\n}\n.mpc-x {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 28px;\n  height: 28px;\n  padding: 0;\n  border: 0;\n  border-radius: var(--dsw-radius-sm, 8px);\n  background: transparent;\n  color: var(--mpc-ink2);\n  cursor: pointer;\n}\n.mpc-x svg {\n  width: 16px;\n  height: 16px;\n}\n@media (hover: hover) {\n  .mpc-x:hover {\n    background: var(--mpc-hover);\n    color: var(--mpc-text);\n  }\n}\n.mpc-x:active {\n  background: var(--mpc-active);\n}\n.mpc-x:focus-visible {\n  outline: var(--dsw-focus-ring-width, 2px) solid var(--mpc-focus);\n  outline-offset: -1px;\n}\n/* 表头与筛选行之间：快捷输入行（DSH 浮层且宿主给了提交入口时才有） */\n.mpc-quick {\n  flex: none;\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  box-sizing: border-box;\n  height: 40px;\n  padding: 0 10px 0 14px;\n  border-bottom: 1px solid var(--mpc-line);\n}\n.mpc-quick-label {\n  flex: none;\n  color: var(--mpc-ink3);\n  font-size: 12px;\n  line-height: 18px;\n  white-space: nowrap;\n}\n.mpc-quick-list {\n  flex: 1;\n  min-width: 0;\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  overflow-x: auto;\n  overflow-y: hidden;\n  scrollbar-width: none;\n}\n.mpc-quick-list::-webkit-scrollbar {\n  display: none;\n}\n/* 一个快捷条目：文字按钮 + 发送图标按钮，中间留 8px 空隙（用户 2026-12-22：两个按钮不要挨着） */\n.mpc-q {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  gap: 8px;\n  height: 28px;\n  padding: 0 3px 0 12px;\n  border: 1px solid var(--mpc-line2);\n  border-radius: 999px;\n  background: var(--mpc-card);\n}\n@media (hover: hover) {\n  .mpc-q:hover {\n    border-color: var(--mpc-line3);\n    background: var(--mpc-card-hover);\n  }\n}\n.mpc-q-text {\n  max-width: 168px;\n  height: 26px;\n  padding: 0;\n  border: 0;\n  background: transparent;\n  color: var(--mpc-text);\n  font: inherit;\n  font-size: 13px;\n  line-height: 26px;\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  cursor: pointer;\n}\n.mpc-q-send {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 24px;\n  height: 24px;\n  padding: 0;\n  border: 0;\n  border-radius: 999px;\n  background: transparent;\n  color: var(--mpc-ink2);\n  cursor: pointer;\n}\n.mpc-q-send svg {\n  width: 14px;\n  height: 14px;\n}\n@media (hover: hover) {\n  .mpc-q-send:hover {\n    background: var(--mpc-fill);\n    color: var(--mpc-on-fill);\n  }\n}\n.mpc-q-send:active {\n  background: var(--mpc-fill-hover);\n}\n.mpc-q-text:focus-visible,\n.mpc-q-send:focus-visible {\n  outline: var(--dsw-focus-ring-width, 2px) solid var(--mpc-focus);\n  outline-offset: 1px;\n}\n/* 编辑态里这一行只是预览：条目按草稿显示，不响应点击 */\n.mpc-q-text:disabled,\n.mpc-q-send:disabled {\n  opacity: 0.6;\n  cursor: default;\n}\n.mpc-quick-edit[data-on='true'] {\n  background: var(--mpc-active);\n  color: var(--mpc-text);\n  opacity: 1;\n  cursor: default;\n}\n/* 第二段：筛选行（只在列表视图出现）——搜索框、标签胶囊、筛选后的条数 */\n.mpc-filters {\n  flex: none;\n  display: flex;\n  align-items: center;\n  gap: 10px;\n  box-sizing: border-box;\n  height: 44px;\n  padding: 0 14px;\n  border-bottom: 1px solid var(--mpc-line);\n}\n.mpc-search {\n  position: relative;\n  flex: 0 1 220px;\n  min-width: 120px;\n  display: flex;\n  align-items: center;\n}\n.mpc-search svg {\n  position: absolute;\n  left: 9px;\n  width: 15px;\n  height: 15px;\n  color: var(--mpc-ink3);\n  pointer-events: none;\n}\n.mpc-search-input {\n  box-sizing: border-box;\n  width: 100%;\n  min-width: 0;\n  height: 30px;\n  padding: 0 8px 0 30px;\n  border: 1px solid var(--mpc-line2);\n  border-radius: var(--dsw-radius-sm, 8px);\n  background: var(--mpc-raised);\n  color: var(--mpc-text);\n  font: inherit;\n  font-size: 13px;\n  outline: none;\n}\n.mpc-search-input::placeholder {\n  color: var(--mpc-ink4);\n}\n.mpc-search-input::-webkit-search-cancel-button {\n  -webkit-appearance: none;\n}\n.mpc-search-input:focus {\n  border-color: var(--mpc-focus);\n  box-shadow: 0 0 0 2px var(--mpc-focus-weak);\n}\n.mpc-chips {\n  flex: 1;\n  min-width: 0;\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  overflow-x: auto;\n  overflow-y: hidden;\n  scrollbar-width: none;\n}\n.mpc-chips::-webkit-scrollbar {\n  display: none;\n}\n/* 标签胶囊：形态抄宿主的 Tag（neutral / solid） */\n.mpc-chip {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  gap: 5px;\n  height: 24px;\n  padding: 0 10px;\n  border: 0;\n  border-radius: 999px;\n  background: var(--mpc-well);\n  color: var(--mpc-ink2);\n  font: inherit;\n  font-size: 12px;\n  line-height: 1;\n  white-space: nowrap;\n  cursor: pointer;\n}\n@media (hover: hover) {\n  .mpc-chip:hover {\n    background: var(--mpc-card-hover);\n    color: var(--mpc-text);\n  }\n}\n.mpc-chip[aria-pressed='true'] {\n  background: var(--mpc-text);\n  color: var(--mpc-panel);\n}\n.mpc-chip:focus-visible {\n  outline: var(--dsw-focus-ring-width, 2px) solid var(--mpc-focus);\n  outline-offset: 1px;\n}\n.mpc-n {\n  color: var(--mpc-ink2);\n  font-size: 11px;\n  font-variant-numeric: tabular-nums;\n}\n.mpc-chip[aria-pressed='true'] .mpc-n {\n  color: inherit;\n  opacity: 0.7;\n}\n.mpc-count {\n  flex: none;\n  color: var(--mpc-ink2);\n  font-size: 12px;\n  font-variant-numeric: tabular-nums;\n  white-space: nowrap;\n}\n/* 第三段：主体 */\n.mpc-body {\n  flex: 1;\n  min-height: 0;\n  display: flex;\n  flex-direction: column;\n}\n.mpc-list {\n  flex: 1;\n  min-height: 0;\n  display: grid;\n  grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));\n  grid-auto-rows: max-content;\n  align-content: start;\n  gap: 10px;\n  padding: 12px 14px;\n  overflow-y: auto;\n  overscroll-behavior: contain;\n}\n.mpc-scroll {\n  flex: 1;\n  min-height: 0;\n  display: flex;\n  flex-direction: column;\n  padding: 14px;\n  overflow-y: auto;\n  overscroll-behavior: contain;\n}\n/* 编辑器：一屏放下，正文框跟着面板长高；只有面板被压得很矮时才滚动 */\n.mpc-fit {\n  flex: 1;\n  min-height: 0;\n  display: flex;\n  flex-direction: column;\n  padding: 14px;\n  overflow-y: auto;\n  overscroll-behavior: contain;\n}\n.mpc-empty {\n  grid-column: 1/-1;\n  margin: 0;\n  padding: 28px 8px;\n  text-align: center;\n  color: var(--mpc-ink2);\n  font-size: 13px;\n}\n.mpc-card {\n  position: relative;\n  min-width: 0;\n  display: flex;\n  flex-direction: column;\n  gap: 6px;\n  padding: 12px;\n  box-sizing: border-box;\n  border: 1px solid var(--mpc-line2);\n  border-radius: var(--dsw-radius-md, 12px);\n  background: var(--mpc-card);\n  transition:\n    border-color 0.12s,\n    background-color 0.12s;\n}\n@media (hover: hover) {\n  .mpc-card:hover {\n    border-color: var(--mpc-line3);\n    background: var(--mpc-card-hover);\n  }\n}\n.mpc-card[data-active='true'] {\n  border-color: var(--mpc-focus);\n  box-shadow: 0 0 0 2px var(--mpc-focus-weak);\n}\n.mpc-card-head {\n  display: flex;\n  align-items: flex-start;\n  gap: 8px;\n  min-height: 26px;\n}\n.mpc-card-head h4 {\n  flex: 1;\n  min-width: 0;\n  margin: 0;\n  padding-top: 2px;\n  font-size: 14px;\n  font-weight: 600;\n  line-height: 22px;\n  overflow-wrap: anywhere;\n}\n.mpc-tag {\n  display: inline-block;\n  height: 18px;\n  margin-left: 6px;\n  padding: 0 7px;\n  border-radius: 999px;\n  background: var(--mpc-well);\n  color: var(--mpc-ink2);\n  font-size: 11px;\n  font-weight: 400;\n  line-height: 18px;\n  vertical-align: 1px;\n  white-space: nowrap;\n}\n/* 卡片最下面一行的标签小片（我的卡片是这一行本身，公共卡片包在 .mpc-card-foot 里）；没有标签就不渲染 */\n.mpc-card-tags {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 4px;\n  margin-top: auto;\n}\n.mpc-card-tags .mpc-tag {\n  margin-left: 0;\n}\n.mpc-card p {\n  margin: 0;\n  display: -webkit-box;\n  -webkit-box-orient: vertical;\n  -webkit-line-clamp: 2;\n  overflow: hidden;\n  color: var(--mpc-ink2);\n  font-size: 13px;\n  line-height: 1.6;\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n/* 卡片动作固定在右上角：编辑、删除、提示、复制（图标按钮）｜ 插入（主色图标按钮） */\n.mpc-acts {\n  position: relative;\n  flex: none;\n  display: flex;\n  align-items: center;\n  gap: 2px;\n}\n.mpc-icon {\n  position: relative;\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 26px;\n  height: 26px;\n  padding: 0;\n  border: 0;\n  border-radius: var(--dsw-radius-sm, 8px);\n  background: transparent;\n  color: var(--mpc-ink2);\n  cursor: pointer;\n}\n.mpc-icon svg {\n  width: 15px;\n  height: 15px;\n}\n@media (hover: hover) {\n  .mpc-icon:hover {\n    background: var(--mpc-hover);\n    color: var(--mpc-text);\n  }\n  .mpc-icon[data-mpc-act='delete']:hover {\n    background: var(--mpc-danger-weak);\n    color: var(--mpc-danger);\n  }\n}\n.mpc-icon:active {\n  background: var(--mpc-active);\n}\n.mpc-icon:focus-visible {\n  outline: var(--dsw-focus-ring-width, 2px) solid var(--mpc-focus);\n  outline-offset: -1px;\n}\n.mpc-icon:disabled {\n  opacity: 0.4;\n  cursor: not-allowed;\n}\n.mpc-icon-primary {\n  background: var(--mpc-fill);\n  color: var(--mpc-on-fill);\n}\n@media (hover: hover) {\n  .mpc-icon-primary:hover {\n    background: var(--mpc-fill-hover);\n    color: var(--mpc-on-fill);\n  }\n}\n.mpc-icon[data-armed='true'] {\n  background: var(--mpc-danger);\n  color: var(--mpc-on-fill);\n}\n.mpc-icon[data-mpc-act='tips'][data-open='true'] {\n  background: var(--mpc-active);\n  color: var(--mpc-text);\n}\n/* 角标：键入与复制次数，0 不渲染；绝对定位在图标右上角，不占按钮布局、不挤图标 */\n.mpc-badge {\n  position: absolute;\n  top: -3px;\n  right: -3px;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  box-sizing: border-box;\n  min-width: 14px;\n  height: 14px;\n  padding: 0 3px;\n  border: 1px solid var(--mpc-line4);\n  border-radius: 999px;\n  background: var(--mpc-raised);\n  color: var(--mpc-text);\n  font-size: 9px;\n  font-weight: 600;\n  line-height: 1;\n  font-variant-numeric: tabular-nums;\n  pointer-events: none;\n}\n/* 提示浮层：固定定位（坐标相对视口，和面板自己的落点同一套），所以列表的 overflow 裁不到它；\n   落点由 trigger-model 的 placeTips 先按面板 padding box 内坐标算，再由 trigger-panel 加回面板原点换算成视口坐标，\n   量完之前不可见。不占布局，不撑高卡片、不改列表排布 */\n.mpc-tips {\n  position: fixed;\n  z-index: 2;\n  display: block;\n  width: 260px;\n  max-width: calc(100% - 12px);\n  box-sizing: border-box;\n  padding: 8px 10px;\n  overflow-y: auto;\n  overscroll-behavior: contain;\n  border: 1px solid var(--mpc-line2);\n  border-radius: var(--dsw-radius-sm, 8px);\n  background: var(--mpc-raised);\n  box-shadow: var(--mpc-shadow);\n  animation: mpc-fade 0.12s ease-out;\n}\n.mpc-tips-text {\n  display: block;\n  color: var(--mpc-ink2);\n  font-size: 12px;\n  line-height: 1.6;\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n/* 公共卡片最下面一行：来源指示（shared 是锁形图标，dynamic 是文字）后面跟标签小片 */\n.mpc-card-foot {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  min-height: 18px;\n  margin-top: auto;\n  color: var(--mpc-ink2);\n  font-size: 12px;\n}\n.mpc-card-foot .mpc-card-tags {\n  margin-top: 0;\n}\n.mpc-card-foot .mpc-src {\n  flex: 0 1 auto;\n}\n.mpc-lock {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  color: var(--mpc-ink3);\n}\n.mpc-lock svg {\n  width: 13px;\n  height: 13px;\n}\n.mpc-src {\n  flex: 1;\n  min-width: 0;\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n}\n.mpc-uses {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  gap: 10px;\n  white-space: nowrap;\n}\n.mpc-use {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  font-variant-numeric: tabular-nums;\n}\n.mpc-use svg {\n  width: 13px;\n  height: 13px;\n  color: var(--mpc-ink3);\n}\n/* 悬浮详情：贴卡片侧面的浮层，用宿主的第三层底色与浮层阴影 */\n.mpc-detail {\n  position: fixed;\n  z-index: 3;\n  box-sizing: border-box;\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  padding: 12px 14px;\n  overflow: hidden;\n  border-radius: var(--dsw-radius-md, 12px);\n  background: var(--mpc-raised);\n  box-shadow: var(--mpc-shadow);\n  animation: mpc-fade 0.12s ease-out;\n}\n.mpc-detail h5 {\n  margin: 0;\n  font-size: 14px;\n  font-weight: 600;\n  line-height: 1.4;\n  overflow-wrap: anywhere;\n}\n.mpc-detail-tags {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 4px;\n}\n.mpc-detail-tags .mpc-tag {\n  margin-left: 0;\n}\n.mpc-detail p {\n  flex: 1;\n  min-height: 0;\n  margin: 0;\n  overflow-y: auto;\n  overscroll-behavior: contain;\n  color: var(--mpc-ink2);\n  font-size: 13px;\n  line-height: 1.6;\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n.mpc-detail-foot {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  color: var(--mpc-ink2);\n  font-size: 12px;\n}\n/* 设置与编辑器表单 */\n.mpc-form {\n  display: flex;\n  flex-direction: column;\n  gap: 14px;\n}\n.mpc-editor {\n  flex: 1;\n  gap: 10px;\n}\n/* 标题与标签并排，正文框吃掉剩余高度 */\n.mpc-row {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);\n  gap: 10px;\n}\n.mpc-field {\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n  min-width: 0;\n}\n.mpc-field-text {\n  flex: 1;\n}\n.mpc-field-text .mpc-textarea {\n  flex: 1;\n  min-height: 96px;\n  resize: none;\n}\n/* 提示框固定三行高、紧凑、不可拖拽；正文框让出高度，编辑页仍然一屏放下 */\n.mpc-field-tips {\n  flex: none;\n}\n.mpc-field-tips .mpc-textarea {\n  flex: none;\n  min-height: 0;\n  padding: 6px 10px;\n  line-height: 1.5;\n  resize: none;\n}\n.mpc-input,\n.mpc-textarea {\n  box-sizing: border-box;\n  width: 100%;\n  min-width: 0;\n  border: 1px solid var(--mpc-line2);\n  border-radius: var(--dsw-radius-sm, 8px);\n  background: var(--mpc-raised);\n  color: var(--mpc-text);\n  font: inherit;\n  font-size: 13px;\n  outline: none;\n}\n.mpc-input {\n  height: 32px;\n  padding: 0 10px;\n}\n.mpc-textarea {\n  min-height: 120px;\n  padding: 8px 10px;\n  line-height: 1.6;\n  resize: vertical;\n}\n.mpc-input::placeholder,\n.mpc-textarea::placeholder {\n  color: var(--mpc-ink4);\n}\n.mpc-input:focus,\n.mpc-textarea:focus {\n  border-color: var(--mpc-focus);\n  box-shadow: 0 0 0 2px var(--mpc-focus-weak);\n}\n/* 快捷编辑态：每行一个输入框 + 上移 / 下移 / 删除 */\n.mpc-qedit {\n  gap: 8px;\n}\n.mpc-qedit-row {\n  display: flex;\n  align-items: center;\n  gap: 4px;\n}\n.mpc-qedit-row .mpc-input {\n  flex: 1;\n  min-width: 0;\n  height: 30px;\n}\n.mpc-qedit-add {\n  align-self: flex-start;\n  margin-top: 2px;\n}\n.mpc-qedit-note {\n  margin: 0;\n  color: var(--mpc-ink2);\n  font-size: 12px;\n  line-height: 18px;\n}\n/* 设置页：两栏；每个分区是「标题 + 副标题 + 卡片」，标题与副标题分出主次 */\n.mpc-settings {\n  display: grid;\n  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);\n  gap: 0 36px;\n  align-items: start;\n}\n.mpc-col {\n  display: flex;\n  flex-direction: column;\n  gap: 20px;\n  min-width: 0;\n}\n.mpc-sec {\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n  min-width: 0;\n}\n.mpc-sec-title {\n  margin: 0;\n  color: var(--mpc-text);\n  font-size: 14px;\n  font-weight: 600;\n  line-height: 20px;\n}\n.mpc-sec-sub {\n  margin: 0;\n  color: var(--mpc-ink2);\n  font-size: 12px;\n  line-height: 18px;\n}\n.mpc-box {\n  box-sizing: border-box;\n  min-width: 0;\n  margin-top: 4px;\n  padding: 10px 12px;\n  border: 1px solid var(--mpc-line);\n  border-radius: var(--dsw-radius-md, 12px);\n  background: var(--mpc-card);\n}\n.mpc-auto {\n  display: flex;\n  flex-direction: column;\n  justify-content: center;\n  gap: 6px;\n  min-height: 48px;\n}\n/* 自动刷新：第一行是状态与开关，第二行是定时任务的任务名与频率 */\n.mpc-auto-row {\n  display: flex;\n  align-items: center;\n  gap: 12px;\n  min-width: 0;\n}\n.mpc-task {\n  margin: 0;\n  color: var(--mpc-ink3);\n  font-size: 12px;\n  line-height: 18px;\n}\n/* 数据目录校验结果：输入框下方固定一行，图标 + 解析后的路径 + 结论；放不下时省略 */\n.mpc-check {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  height: 18px;\n  min-width: 0;\n  margin: 6px 0 0;\n  color: var(--mpc-ink2);\n  font-size: 12px;\n  line-height: 18px;\n}\n.mpc-check > svg {\n  flex: none;\n  width: 14px;\n  height: 14px;\n}\n.mpc-check[data-status='ok'] {\n  color: var(--mpc-good);\n}\n.mpc-check[data-status='bad'] {\n  color: var(--mpc-warn);\n}\n.mpc-check[data-status=''] {\n  color: var(--mpc-ink3);\n}\n.mpc-check-path {\n  flex: 1 1 auto;\n  min-width: 0;\n  overflow: hidden;\n  white-space: nowrap;\n  text-overflow: ellipsis;\n}\n.mpc-check-text {\n  flex: 0 1 auto;\n  min-width: 0;\n  overflow: hidden;\n  white-space: nowrap;\n  text-overflow: ellipsis;\n}\n.mpc-tip {\n  flex: 1;\n  min-width: 0;\n  margin: 0;\n  color: var(--mpc-ink2);\n  font-size: 12px;\n  line-height: 18px;\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n}\n/* 自动刷新的状态前面一颗圆点：开启是成功色，关闭是三级文字色 */\n.mpc-tip[data-mpc-auto-tip]::before {\n  content: '';\n  display: inline-block;\n  width: 6px;\n  height: 6px;\n  margin-right: 7px;\n  border-radius: 50%;\n  background: var(--mpc-ink3);\n  vertical-align: 1px;\n}\n.mpc-tip[data-mpc-auto-tip][data-on='true']::before {\n  background: var(--mpc-good);\n}\n/* 开关：形态抄宿主的 Switch（36×20，轨道 border-l3 / brand-primary，滑块 16） */\n.mpc-switch {\n  position: relative;\n  flex: none;\n  width: 36px;\n  height: 20px;\n}\n.mpc-switch input {\n  position: absolute;\n  inset: 0;\n  z-index: 1;\n  width: 100%;\n  height: 100%;\n  margin: 0;\n  opacity: 0;\n  cursor: pointer;\n}\n.mpc-switch span {\n  position: absolute;\n  inset: 0;\n  border-radius: 999px;\n  background: var(--mpc-line3);\n  transition: background 0.12s ease;\n}\n.mpc-switch span::after {\n  content: '';\n  position: absolute;\n  top: 2px;\n  left: 2px;\n  width: 16px;\n  height: 16px;\n  border-radius: 50%;\n  background: var(--dsw-alias-switch-thumb, #ffffff);\n  transition:\n    transform 0.12s ease,\n    background-color 0.12s ease;\n}\n.mpc-switch input:checked + span {\n  background: var(--mpc-fill);\n}\n.mpc-switch input:checked + span::after {\n  background: var(--mpc-on-fill);\n  transform: translateX(16px);\n}\n.mpc-switch input:disabled {\n  cursor: not-allowed;\n}\n.mpc-switch input:disabled + span {\n  opacity: 0.5;\n}\n.mpc-switch input:focus-visible + span {\n  outline: var(--dsw-focus-ring-width, 2px) solid var(--mpc-focus);\n  outline-offset: 2px;\n}\n/* 提示词文件：一张卡片三行，每行是「文件名 + 权限胶囊 + 状态」和一句说明 */\n.mpc-files {\n  margin: 4px 0 0;\n  padding: 0 12px;\n  list-style: none;\n}\n.mpc-file {\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n  padding: 10px 0;\n  border-top: 1px solid var(--mpc-line);\n}\n.mpc-file:first-child {\n  border-top: 0;\n}\n.mpc-file-head {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  min-width: 0;\n}\n.mpc-file-name {\n  color: var(--mpc-text);\n  font:\n    600 13px/20px ui-monospace,\n    SFMono-Regular,\n    Menlo,\n    monospace;\n}\n.mpc-pill {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  height: 18px;\n  padding: 0 7px;\n  border-radius: 999px;\n  background: var(--mpc-well);\n  color: var(--mpc-ink2);\n  font-size: 11px;\n  font-weight: 500;\n  line-height: 1;\n  white-space: nowrap;\n}\n/* 可读写的文件用实心胶囊，和只读一眼能分开 */\n.mpc-pill[data-write='true'] {\n  background: var(--mpc-text);\n  color: var(--mpc-panel);\n}\n.mpc-file-status {\n  flex: 1;\n  min-width: 0;\n  color: var(--mpc-text);\n  font-size: 13px;\n  font-weight: 500;\n  font-variant-numeric: tabular-nums;\n  text-align: right;\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n}\n.mpc-file-status[data-failed='true'] {\n  color: var(--mpc-warn);\n}\n/* shared.json 行的「载入默认」：状态右边的文字按钮，比表头的动作矮一号 */\n.mpc-file-load {\n  height: 24px;\n}\n.mpc-file-desc {\n  margin: 0;\n  color: var(--mpc-ink2);\n  font-size: 12px;\n  line-height: 18px;\n}\n/* 窄面板：两栏收成一栏，主体自己滚动 */\n@container mpc-pop (max-width: 680px) {\n  .mpc-settings {\n    grid-template-columns: minmax(0, 1fr);\n    gap: 20px;\n  }\n}\n/* 很窄的面板：表头先让出名字，保证页签、动作和 X 不打架 */\n@container mpc-pop (max-width: 520px) {\n  .mpc-pop-title {\n    display: none;\n  }\n}\n/* 第四段：底栏。只有统一的提示区；动作都在表头右侧 */\n.mpc-foot {\n  flex: none;\n  display: flex;\n  align-items: center;\n  gap: 12px;\n  box-sizing: border-box;\n  height: 48px;\n  padding: 0 14px;\n  border-top: 1px solid var(--mpc-line2);\n}\n.mpc-hint {\n  flex: 1;\n  min-width: 0;\n  display: flex;\n  align-items: center;\n  height: 28px;\n}\n.mpc-txt {\n  min-width: 0;\n  max-width: 100%;\n  box-sizing: border-box;\n  color: var(--mpc-ink2);\n  font-size: 12px;\n  line-height: 28px;\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n}\n/* 有话要说时套一层胶囊底色；文字左缘不动，胶囊向左多伸出 8px */\n.mpc-hint[data-tone='warn'] .mpc-txt,\n.mpc-hint[data-tone='good'] .mpc-txt {\n  margin-left: -8px;\n  padding: 0 8px;\n  border-radius: var(--dsw-radius-sm, 8px);\n}\n.mpc-hint[data-tone='warn'] .mpc-txt {\n  background: var(--mpc-warn-weak);\n  color: var(--mpc-warn);\n}\n.mpc-hint[data-tone='good'] .mpc-txt {\n  background: var(--mpc-good-weak);\n  color: var(--mpc-good);\n}\n.mpc-btn {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  gap: 5px;\n  height: 30px;\n  padding: 0 12px;\n  border: 0;\n  border-radius: var(--dsw-radius-sm, 8px);\n  background: transparent;\n  color: var(--mpc-ink2);\n  font: inherit;\n  font-size: 13px;\n  line-height: 1;\n  white-space: nowrap;\n  cursor: pointer;\n}\n.mpc-btn svg {\n  width: 15px;\n  height: 15px;\n}\n@media (hover: hover) {\n  .mpc-btn:hover {\n    background: var(--mpc-hover);\n    color: var(--mpc-text);\n  }\n}\n.mpc-btn:active {\n  background: var(--mpc-active);\n}\n.mpc-btn:focus-visible {\n  outline: var(--dsw-focus-ring-width, 2px) solid var(--mpc-focus);\n  outline-offset: 1px;\n}\n.mpc-btn:disabled {\n  opacity: 0.4;\n  cursor: not-allowed;\n}\n.mpc-btn-primary {\n  background: var(--mpc-fill);\n  color: var(--mpc-on-fill);\n  font-weight: 500;\n}\n@media (hover: hover) {\n  .mpc-btn-primary:hover {\n    background: var(--mpc-fill-hover);\n    color: var(--mpc-on-fill);\n  }\n}\n@keyframes mpc-fade {\n  from {\n    opacity: 0;\n  }\n  to {\n    opacity: 1;\n  }\n}\n@keyframes mpc-rise {\n  from {\n    opacity: 0;\n    transform: translateY(6px);\n  }\n  to {\n    opacity: 1;\n    transform: none;\n  }\n}\n@media (prefers-reduced-motion: reduce) {\n  .mpc-scrim,\n  .mpc-pop,\n  .mpc-detail,\n  .mpc-card,\n  .mpc-tabs-ind,\n  .mpc-switch span,\n  .mpc-switch span::after {\n    animation: none;\n    transition: none;\n  }\n}\n/* ---------------------------------------------------------------------------\n * 侧栏页面里的同一块面板（根元素多一个 mpc-page）：不定位、不投影，跟着页面容器长高。\n * 下面只写页面模式多出来的部分，控件的底色、边框与内边距沿用上面的规则。\n * 宿主对 button / input / textarea 设了基础样式（特异度 0,1,1），会盖掉上面单类规则里的\n * 颜色、底色、边框、圆角、内边距与字号，所以页面模式按控件带根类名前缀重声明一遍。\n * ------------------------------------------------------------------------- */\n.mpc-root.mpc-page {\n  position: relative;\n  height: 100%;\n  min-height: 0;\n  container: mpc-pop / inline-size;\n  box-sizing: border-box;\n  display: flex;\n  flex-direction: column;\n  overflow: hidden;\n  border: 1px solid var(--mpc-line2);\n  border-radius: var(--dsw-radius-xl, 20px);\n  background: var(--mpc-panel);\n}\n.mpc-root.mpc-page .mpc-tab {\n  padding: 0 16px;\n  border: 0;\n  border-radius: var(--dsw-radius-md, 12px);\n  background: transparent;\n  color: var(--mpc-ink2);\n  font-size: 14px;\n  line-height: 20px;\n}\n.mpc-root.mpc-page .mpc-tab[aria-selected='true'] {\n  color: var(--mpc-text);\n}\n@media (hover: hover) {\n  .mpc-root.mpc-page .mpc-tab:hover {\n    color: var(--mpc-text);\n  }\n}\n.mpc-root.mpc-page .mpc-tab:focus-visible {\n  outline: none;\n  text-decoration: underline;\n  text-decoration-thickness: 1px;\n  text-underline-offset: 4px;\n}\n.mpc-root.mpc-page .mpc-chip {\n  padding: 0 10px;\n  border: 0;\n  border-radius: 999px;\n  background: var(--mpc-well);\n  color: var(--mpc-ink2);\n  font-size: 12px;\n  line-height: 1;\n}\n@media (hover: hover) {\n  .mpc-root.mpc-page .mpc-chip:hover {\n    background: var(--mpc-card-hover);\n    color: var(--mpc-text);\n  }\n}\n.mpc-root.mpc-page .mpc-chip[aria-pressed='true'] {\n  background: var(--mpc-text);\n  color: var(--mpc-panel);\n}\n.mpc-root.mpc-page .mpc-chip:focus-visible {\n  outline: var(--dsw-focus-ring-width, 2px) solid var(--mpc-focus);\n  outline-offset: 1px;\n}\n.mpc-root.mpc-page .mpc-icon {\n  padding: 0;\n  border: 0;\n  border-radius: var(--dsw-radius-sm, 8px);\n  background: transparent;\n  color: var(--mpc-ink2);\n}\n@media (hover: hover) {\n  .mpc-root.mpc-page .mpc-icon:hover {\n    background: var(--mpc-hover);\n    color: var(--mpc-text);\n  }\n  .mpc-root.mpc-page .mpc-icon[data-mpc-act='delete']:hover {\n    background: var(--mpc-danger-weak);\n    color: var(--mpc-danger);\n  }\n}\n.mpc-root.mpc-page .mpc-icon:active {\n  background: var(--mpc-active);\n}\n.mpc-root.mpc-page .mpc-icon:focus-visible {\n  outline: var(--dsw-focus-ring-width, 2px) solid var(--mpc-focus);\n  outline-offset: -1px;\n}\n.mpc-root.mpc-page .mpc-icon:disabled {\n  cursor: not-allowed;\n}\n.mpc-root.mpc-page .mpc-icon-primary {\n  background: var(--mpc-fill);\n  color: var(--mpc-on-fill);\n}\n@media (hover: hover) {\n  .mpc-root.mpc-page .mpc-icon-primary:hover {\n    background: var(--mpc-fill-hover);\n    color: var(--mpc-on-fill);\n  }\n}\n.mpc-root.mpc-page .mpc-icon[data-armed='true'] {\n  background: var(--mpc-danger);\n  color: var(--mpc-on-fill);\n}\n.mpc-root.mpc-page .mpc-icon[data-mpc-act='tips'][data-open='true'] {\n  background: var(--mpc-active);\n  color: var(--mpc-text);\n}\n.mpc-root.mpc-page .mpc-btn {\n  padding: 0 12px;\n  border: 0;\n  border-radius: var(--dsw-radius-sm, 8px);\n  background: transparent;\n  color: var(--mpc-ink2);\n  font-size: 13px;\n  line-height: 1;\n}\n@media (hover: hover) {\n  .mpc-root.mpc-page .mpc-btn:hover {\n    background: var(--mpc-hover);\n    color: var(--mpc-text);\n  }\n}\n.mpc-root.mpc-page .mpc-btn:active {\n  background: var(--mpc-active);\n}\n.mpc-root.mpc-page .mpc-btn:focus-visible {\n  outline: var(--dsw-focus-ring-width, 2px) solid var(--mpc-focus);\n  outline-offset: 1px;\n}\n.mpc-root.mpc-page .mpc-btn:disabled {\n  cursor: not-allowed;\n}\n.mpc-root.mpc-page .mpc-btn-primary {\n  background: var(--mpc-fill);\n  color: var(--mpc-on-fill);\n  font-weight: 500;\n}\n@media (hover: hover) {\n  .mpc-root.mpc-page .mpc-btn-primary:hover {\n    background: var(--mpc-fill-hover);\n    color: var(--mpc-on-fill);\n  }\n}\n.mpc-root.mpc-page .mpc-search-input,\n.mpc-root.mpc-page .mpc-input,\n.mpc-root.mpc-page .mpc-textarea {\n  border: 1px solid var(--mpc-line2);\n  border-radius: var(--dsw-radius-sm, 8px);\n  background: var(--mpc-raised);\n}\n.mpc-root.mpc-page .mpc-search-input {\n  padding: 0 8px 0 30px;\n}\n.mpc-root.mpc-page .mpc-input {\n  padding: 0 10px;\n}\n.mpc-root.mpc-page .mpc-textarea {\n  padding: 8px 10px;\n}\n/* 输入框的焦点态是边框变色加一圈淡色，宿主的焦点框在这里会叠成两层 */\n.mpc-root.mpc-page .mpc-search-input:focus-visible,\n.mpc-root.mpc-page .mpc-input:focus-visible,\n.mpc-root.mpc-page .mpc-textarea:focus-visible,\n.mpc-root.mpc-page .mpc-switch input:focus-visible {\n  outline: none;\n}\n/* 页面里的卡片多一行：id 与字数；正文里的 {{变量}} 高亮出来 */\n.mpc-card .mpc-card-line {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  margin: 0;\n  overflow: hidden;\n  color: var(--mpc-ink3);\n  font-size: 12px;\n  line-height: 18px;\n  white-space: nowrap;\n}\n.mpc-id {\n  flex: 0 1 auto;\n  min-width: 0;\n  overflow: hidden;\n  color: var(--mpc-ink2);\n  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;\n  font-size: 12px;\n  line-height: 18px;\n  white-space: nowrap;\n  text-overflow: ellipsis;\n}\n.mpc-var {\n  padding: 0 3px;\n  border-radius: 4px;\n  background: var(--mpc-focus-weak);\n  color: inherit;\n  font: inherit;\n}\n.mpc-link {\n  color: var(--mpc-focus);\n  text-decoration: none;\n}\n.mpc-link:hover {\n  text-decoration: underline;\n}\n/* 列表下方的使用统计：占满整行 */\n.mpc-stats {\n  grid-column: 1/-1;\n  display: flex;\n  flex-direction: column;\n  gap: 6px;\n  box-sizing: border-box;\n  padding: 12px 14px;\n  border: 1px solid var(--mpc-line);\n  border-radius: var(--dsw-radius-md, 12px);\n  background: var(--mpc-well);\n}\n.mpc-stats-title {\n  margin: 0;\n  color: var(--mpc-text);\n  font-size: 14px;\n  font-weight: 600;\n  line-height: 20px;\n}\n.mpc-stats-note {\n  margin: 0;\n  color: var(--mpc-ink2);\n  font-size: 12px;\n  line-height: 18px;\n}\n.mpc-stats-problem {\n  margin: 0;\n  color: var(--mpc-warn);\n  font-size: 12px;\n  line-height: 18px;\n}\n.mpc-stats-empty {\n  margin: 0;\n  color: var(--mpc-ink3);\n  font-size: 12px;\n  line-height: 18px;\n}\n.mpc-facts {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 8px 28px;\n  margin: 2px 0;\n}\n.mpc-facts > div {\n  display: flex;\n  align-items: baseline;\n  gap: 6px;\n}\n.mpc-facts dt {\n  color: var(--mpc-ink2);\n  font-size: 12px;\n  line-height: 18px;\n}\n.mpc-facts dd {\n  margin: 0;\n  color: var(--mpc-text);\n  font-size: 14px;\n  font-weight: 600;\n  line-height: 20px;\n  font-variant-numeric: tabular-nums;\n}\n.mpc-rank {\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n  margin: 0;\n  padding: 0;\n  list-style: none;\n}\n.mpc-rank-row {\n  display: flex;\n  align-items: baseline;\n  gap: 10px;\n  min-width: 0;\n  font-size: 12px;\n  line-height: 18px;\n}\n.mpc-rank-title {\n  flex: 1;\n  min-width: 0;\n  overflow: hidden;\n  color: var(--mpc-text);\n  white-space: nowrap;\n  text-overflow: ellipsis;\n}\n.mpc-rank-counts {\n  flex: none;\n  color: var(--mpc-ink2);\n  font-variant-numeric: tabular-nums;\n  white-space: nowrap;\n}\n.mpc-rank-time {\n  flex: none;\n  color: var(--mpc-ink3);\n  white-space: nowrap;\n}\n/* 设置页：已保存设置的 JSON 预览 */\n.mpc-json {\n  display: block;\n  margin-top: 4px;\n  padding: 8px 10px;\n  overflow-x: auto;\n  border: 1px solid var(--mpc-line);\n  border-radius: var(--dsw-radius-sm, 8px);\n  background: var(--mpc-well);\n  color: var(--mpc-ink2);\n  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;\n  font-size: 12px;\n  line-height: 18px;\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n/* 模态对话框（变量填空只在页面里，覆盖确认两个宿主都有）：套面板同一套 token */\n.mpc-dialog {\n  width: min(520px, calc(100% - 32px));\n  max-height: calc(100% - 48px);\n  box-sizing: border-box;\n  margin: auto;\n  padding: 16px 18px;\n  overflow-y: auto;\n  border: 1px solid var(--mpc-line2);\n  border-radius: var(--dsw-radius-xl, 20px);\n  background: var(--mpc-panel);\n  box-shadow: var(--mpc-shadow);\n  color: var(--mpc-text);\n  font-size: 13px;\n  line-height: 1.5;\n}\n.mpc-dialog::backdrop {\n  background: color-mix(in srgb, var(--mpc-text) 32%, transparent);\n}\n.mpc-dialog-title {\n  margin: 0;\n  color: var(--mpc-text);\n  font-size: 14px;\n  font-weight: 600;\n  line-height: 20px;\n}\n.mpc-dialog-sub {\n  margin: 4px 0 12px;\n  color: var(--mpc-ink2);\n  font-size: 12px;\n  line-height: 18px;\n}\n.mpc-fill-fields {\n  display: flex;\n  flex-direction: column;\n  gap: 10px;\n}\n.mpc-field-label {\n  margin: 0;\n  color: var(--mpc-ink2);\n  font-size: 12px;\n  line-height: 18px;\n}\np.mpc-field-label {\n  margin-top: 12px;\n}\n.mpc-preview {\n  max-height: 160px;\n  margin-top: 4px;\n  padding: 8px 10px;\n  overflow-y: auto;\n  border: 1px solid var(--mpc-line);\n  border-radius: var(--dsw-radius-sm, 8px);\n  background: var(--mpc-well);\n  color: var(--mpc-ink2);\n  font-size: 13px;\n  line-height: 1.6;\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n.mpc-fill-status {\n  margin: 8px 0 0;\n  color: var(--mpc-ink2);\n  font-size: 12px;\n  line-height: 18px;\n}\n.mpc-dialog-acts {\n  display: flex;\n  justify-content: flex-end;\n  gap: 8px;\n  margin-top: 12px;\n}\n";
+var trigger_default = "/*\n * 贴输入框的 magic 面板样式（入口 src/ui/trigger.tsx）。\n * 布局是宽卡片版：面板左右与输入框对齐，不压暗会话（遮罩全透明，只负责点外面关闭），\n * 列表按卡片宽度自动分列，悬浮详情贴在卡片侧面。\n * 外框在四个视图里是同一套：表头（图标 + magic + 页签 + 当前视图的动作 + X）、\n * 快捷输入行（只在宿主能提交时）、筛选行（只在列表视图）、主体、底栏（只有统一的提示区）。\n * 字层：标题 14/600，副标题与说明 12/400，正文 13/400，文件名 13/600 等宽，状态 13/500。\n * 配色全部走宿主 token（--dsw-alias-*），不声明明暗方案：亮暗两套由宿主主题给出（#W19 裁定）。\n * 控件形态抄自宿主已渲染的控件（分段页签、图标按钮、主按钮、胶囊标签、开关、输入框、浮层阴影），\n * class 一律加 mpc- 前缀，与 src/ui/trigger*.tsx 一一对应，改名时两处一起改。\n */\n.mpc-root {\n  --mpc-text: var(--dsw-alias-label-primary, #0f1115);\n  --mpc-ink2: var(--dsw-alias-label-secondary, #61666b);\n  --mpc-ink3: var(--dsw-alias-label-tertiary, #81858c);\n  --mpc-ink4: var(--dsw-alias-label-caption, #adb2b8);\n  --mpc-line: var(--dsw-alias-border-l1, rgba(0, 0, 0, 0.04));\n  --mpc-line2: var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.1));\n  --mpc-line3: var(--dsw-alias-border-l3, rgba(0, 0, 0, 0.12));\n  --mpc-line4: var(--dsw-alias-border-l4, rgba(0, 0, 0, 0.16));\n  --mpc-panel: var(--dsw-alias-bg-base, #ffffff);\n  --mpc-raised: var(--dsw-alias-bg-layer-3, #ffffff);\n  --mpc-well: var(--dsw-alias-bg-module-platform, #f5f6f7);\n  --mpc-card: var(--dsw-alias-card-fill, #fafafa);\n  --mpc-card-hover: var(--dsw-alias-card-fill-hover, #f5f5f5);\n  --mpc-hover: var(--dsw-alias-interactive-bg-hover, rgba(38, 49, 72, 0.06));\n  --mpc-active: var(--dsw-alias-interactive-bg-active, rgba(38, 49, 72, 0.1));\n  --mpc-fill: var(--dsw-alias-button-primary-fill, #0f1115);\n  --mpc-fill-hover: var(--dsw-alias-button-primary-hover, #43454a);\n  --mpc-on-fill: var(--dsw-alias-label-primary-foreground, #ffffff);\n  --mpc-focus: var(--dsw-alias-state-business-primary, #4176e6);\n  --mpc-focus-weak: color-mix(in srgb, var(--mpc-focus) 22%, transparent);\n  --mpc-danger: var(--dsw-alias-state-error-primary, #ec1313);\n  --mpc-danger-weak: var(--dsw-alias-interactive-bg-hover-danger, rgba(236, 19, 19, 0.05));\n  --mpc-good: color-mix(\n    in srgb,\n    var(--dsw-alias-state-success-primary, #22c55e) 62%,\n    var(--mpc-text)\n  );\n  --mpc-good-weak: color-mix(\n    in srgb,\n    var(--dsw-alias-state-success-primary, #22c55e) 12%,\n    transparent\n  );\n  --mpc-warn: color-mix(in srgb, var(--dsw-alias-state-warn-label, #dd8629) 66%, var(--mpc-text));\n  --mpc-warn-weak: color-mix(in srgb, var(--dsw-alias-state-warn-label, #dd8629) 12%, transparent);\n  /* 浮层阴影与宿主一致：0.5px 描边 + 两层很淡的投影，亮暗共用一套 */\n  --mpc-shadow: var(\n    --dsw-elevation-prominent,\n    0 0 0 0.5px var(--mpc-line2),\n    0 3px 8px 0 rgba(0, 0, 0, 0.04),\n    0 0 20px 0 rgba(0, 0, 0, 0.05)\n  );\n  color: var(--mpc-text);\n  font-size: 13px;\n  line-height: 1.5;\n}\n.mpc-trigger {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 28px;\n  height: 28px;\n  padding: 0;\n  border: 0;\n  border-radius: var(--dsw-radius-sm, 8px);\n  background: transparent;\n  color: var(--mpc-ink2);\n  font: inherit;\n  font-size: 12px;\n  line-height: 1;\n  white-space: nowrap;\n  cursor: pointer;\n}\n.mpc-trigger svg {\n  width: 15px;\n  height: 15px;\n  flex: none;\n}\n@media (hover: hover) {\n  .mpc-trigger:hover {\n    background: var(--mpc-hover);\n    color: var(--mpc-text);\n  }\n}\n.mpc-trigger[data-open='true'] {\n  background: var(--mpc-active);\n  color: var(--mpc-text);\n}\n.mpc-trigger:focus-visible {\n  outline: var(--dsw-focus-ring-width, 2px) solid var(--mpc-focus);\n  outline-offset: 1px;\n}\n/* 遮罩只负责「点面板外关闭」：全透明，不改会话背景（用户 2026-12-14 要求） */\n.mpc-scrim {\n  position: fixed;\n  left: 0;\n  right: 0;\n  top: 0;\n  z-index: 1;\n  background: transparent;\n  animation: mpc-fade 0.14s ease-out;\n}\n.mpc-pop {\n  position: fixed;\n  z-index: 2;\n  container: mpc-pop / inline-size;\n  box-sizing: border-box;\n  display: flex;\n  flex-direction: column;\n  overflow: hidden;\n  overscroll-behavior: contain;\n  border: 1px solid var(--mpc-line2);\n  border-radius: var(--dsw-radius-xl, 20px);\n  background: var(--mpc-panel);\n  box-shadow: var(--mpc-shadow);\n  animation: mpc-rise 0.16s ease-out;\n}\n/* 第一段：表头。图标、名字、页签在四个视图里位置不变；右侧是当前视图的动作、分隔线、X */\n.mpc-head {\n  flex: none;\n  display: flex;\n  align-items: center;\n  gap: 10px;\n  box-sizing: border-box;\n  height: 48px;\n  padding: 0 10px 0 14px;\n  border-bottom: 1px solid var(--mpc-line2);\n}\n.mpc-head > svg {\n  flex: none;\n  width: 16px;\n  height: 16px;\n}\n.mpc-pop-title {\n  flex: none;\n  min-width: 0;\n  font-size: 14px;\n  font-weight: 600;\n  line-height: 20px;\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n}\n/* 分段页签：轨道 + 滑块 + 等分页签，形态抄宿主的 SegmentedTabs（sm） */\n.mpc-tabs {\n  --mpc-tabs-inset: 2px;\n  position: relative;\n  flex: none;\n  display: grid;\n  grid-auto-flow: column;\n  grid-auto-columns: minmax(0, 1fr);\n  margin-left: 4px;\n  padding: var(--mpc-tabs-inset);\n  border-radius: calc(var(--dsw-radius-md, 12px) + var(--mpc-tabs-inset));\n  background: var(--mpc-well);\n}\n.mpc-tabs-ind {\n  position: absolute;\n  inset: var(--mpc-tabs-inset) auto var(--mpc-tabs-inset) var(--mpc-tabs-inset);\n  box-sizing: border-box;\n  border: 0.5px solid var(--mpc-line3);\n  border-radius: var(--dsw-radius-md, 12px);\n  background: var(--mpc-raised);\n  transition: transform 0.18s ease;\n  pointer-events: none;\n}\n.mpc-tab {\n  position: relative;\n  justify-content: center;\n  height: 30px;\n  padding: 0 16px;\n  border: 0;\n  border-radius: var(--dsw-radius-md, 12px);\n  background: transparent;\n  color: var(--mpc-ink2);\n  font: inherit;\n  font-size: 14px;\n  line-height: 20px;\n  white-space: nowrap;\n  cursor: pointer;\n}\n@media (hover: hover) {\n  .mpc-tab:hover {\n    color: var(--mpc-text);\n  }\n}\n.mpc-tab[aria-selected='true'] {\n  color: var(--mpc-text);\n  font-weight: 500;\n}\n.mpc-tab:focus-visible {\n  outline: none;\n  text-decoration: underline;\n  text-decoration-thickness: 1px;\n  text-underline-offset: 4px;\n}\n/* 表头右侧：当前视图的动作（图标按钮与主按钮都高 28，和 X 等高），与 X 之间一条短竖线 */\n.mpc-head-acts {\n  flex: none;\n  display: flex;\n  align-items: center;\n  gap: 4px;\n  margin-left: auto;\n}\n.mpc-head-acts .mpc-icon {\n  width: 28px;\n  height: 28px;\n}\n.mpc-head-acts .mpc-btn {\n  height: 28px;\n}\n.mpc-head-sep {\n  flex: none;\n  width: 1px;\n  height: 16px;\n  background: var(--mpc-line2);\n}\n.mpc-x {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 28px;\n  height: 28px;\n  padding: 0;\n  border: 0;\n  border-radius: var(--dsw-radius-sm, 8px);\n  background: transparent;\n  color: var(--mpc-ink2);\n  cursor: pointer;\n}\n.mpc-x svg {\n  width: 16px;\n  height: 16px;\n}\n@media (hover: hover) {\n  .mpc-x:hover {\n    background: var(--mpc-hover);\n    color: var(--mpc-text);\n  }\n}\n.mpc-x:active {\n  background: var(--mpc-active);\n}\n.mpc-x:focus-visible {\n  outline: var(--dsw-focus-ring-width, 2px) solid var(--mpc-focus);\n  outline-offset: -1px;\n}\n/* 表头与筛选行之间：快捷输入行（DSH 浮层且宿主给了提交入口时才有） */\n.mpc-quick {\n  flex: none;\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  box-sizing: border-box;\n  height: 40px;\n  padding: 0 10px 0 14px;\n  border-bottom: 1px solid var(--mpc-line);\n}\n.mpc-quick-label {\n  flex: none;\n  color: var(--mpc-ink3);\n  font-size: 12px;\n  line-height: 18px;\n  white-space: nowrap;\n}\n.mpc-quick-list {\n  flex: 1;\n  min-width: 0;\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  overflow-x: auto;\n  overflow-y: hidden;\n  scrollbar-width: none;\n}\n.mpc-quick-list::-webkit-scrollbar {\n  display: none;\n}\n/* 一个快捷条目：文字按钮 + 发送图标按钮，中间留 8px 空隙（用户 2026-12-22：两个按钮不要挨着） */\n.mpc-q {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  gap: 8px;\n  height: 28px;\n  padding: 0 3px 0 12px;\n  border: 1px solid var(--mpc-line2);\n  border-radius: 999px;\n  background: var(--mpc-card);\n}\n@media (hover: hover) {\n  .mpc-q:hover {\n    border-color: var(--mpc-line3);\n    background: var(--mpc-card-hover);\n  }\n}\n.mpc-q-text {\n  max-width: 168px;\n  height: 26px;\n  padding: 0;\n  border: 0;\n  background: transparent;\n  color: var(--mpc-text);\n  font: inherit;\n  font-size: 13px;\n  line-height: 26px;\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  cursor: pointer;\n}\n.mpc-q-send {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 24px;\n  height: 24px;\n  padding: 0;\n  border: 0;\n  border-radius: 999px;\n  background: transparent;\n  color: var(--mpc-ink2);\n  cursor: pointer;\n}\n.mpc-q-send svg {\n  width: 14px;\n  height: 14px;\n}\n@media (hover: hover) {\n  .mpc-q-send:hover {\n    background: var(--mpc-fill);\n    color: var(--mpc-on-fill);\n  }\n}\n.mpc-q-send:active {\n  background: var(--mpc-fill-hover);\n}\n.mpc-q-text:focus-visible,\n.mpc-q-send:focus-visible {\n  outline: var(--dsw-focus-ring-width, 2px) solid var(--mpc-focus);\n  outline-offset: 1px;\n}\n/* 编辑态里这一行只是预览：条目按草稿显示，不响应点击 */\n.mpc-q-text:disabled,\n.mpc-q-send:disabled {\n  opacity: 0.6;\n  cursor: default;\n}\n.mpc-quick-edit[data-on='true'] {\n  background: var(--mpc-active);\n  color: var(--mpc-text);\n  opacity: 1;\n  cursor: default;\n}\n/* 第二段：筛选行（只在列表视图出现）——搜索框、标签胶囊、筛选后的条数 */\n.mpc-filters {\n  flex: none;\n  display: flex;\n  align-items: center;\n  gap: 10px;\n  box-sizing: border-box;\n  height: 44px;\n  padding: 0 14px;\n  border-bottom: 1px solid var(--mpc-line);\n}\n.mpc-search {\n  position: relative;\n  flex: 0 1 220px;\n  min-width: 120px;\n  display: flex;\n  align-items: center;\n}\n.mpc-search svg {\n  position: absolute;\n  left: 9px;\n  width: 15px;\n  height: 15px;\n  color: var(--mpc-ink3);\n  pointer-events: none;\n}\n.mpc-search-input {\n  box-sizing: border-box;\n  width: 100%;\n  min-width: 0;\n  height: 30px;\n  padding: 0 8px 0 30px;\n  border: 1px solid var(--mpc-line2);\n  border-radius: var(--dsw-radius-sm, 8px);\n  background: var(--mpc-raised);\n  color: var(--mpc-text);\n  font: inherit;\n  font-size: 13px;\n  outline: none;\n}\n.mpc-search-input::placeholder {\n  color: var(--mpc-ink4);\n}\n.mpc-search-input::-webkit-search-cancel-button {\n  -webkit-appearance: none;\n}\n.mpc-search-input:focus {\n  border-color: var(--mpc-focus);\n  box-shadow: 0 0 0 2px var(--mpc-focus-weak);\n}\n.mpc-chips {\n  flex: 1;\n  min-width: 0;\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  overflow-x: auto;\n  overflow-y: hidden;\n  scrollbar-width: none;\n}\n.mpc-chips::-webkit-scrollbar {\n  display: none;\n}\n/* 标签胶囊：形态抄宿主的 Tag（neutral / solid） */\n.mpc-chip {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  gap: 5px;\n  height: 24px;\n  padding: 0 10px;\n  border: 0;\n  border-radius: 999px;\n  background: var(--mpc-well);\n  color: var(--mpc-ink2);\n  font: inherit;\n  font-size: 12px;\n  line-height: 1;\n  white-space: nowrap;\n  cursor: pointer;\n}\n@media (hover: hover) {\n  .mpc-chip:hover {\n    background: var(--mpc-card-hover);\n    color: var(--mpc-text);\n  }\n}\n.mpc-chip[aria-pressed='true'] {\n  background: var(--mpc-text);\n  color: var(--mpc-panel);\n}\n.mpc-chip:focus-visible {\n  outline: var(--dsw-focus-ring-width, 2px) solid var(--mpc-focus);\n  outline-offset: 1px;\n}\n.mpc-n {\n  color: var(--mpc-ink2);\n  font-size: 11px;\n  font-variant-numeric: tabular-nums;\n}\n.mpc-chip[aria-pressed='true'] .mpc-n {\n  color: inherit;\n  opacity: 0.7;\n}\n.mpc-count {\n  flex: none;\n  color: var(--mpc-ink2);\n  font-size: 12px;\n  font-variant-numeric: tabular-nums;\n  white-space: nowrap;\n}\n/* 第三段：主体 */\n.mpc-body {\n  flex: 1;\n  min-height: 0;\n  display: flex;\n  flex-direction: column;\n}\n.mpc-list {\n  flex: 1;\n  min-height: 0;\n  display: grid;\n  grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));\n  grid-auto-rows: max-content;\n  align-content: start;\n  gap: 10px;\n  padding: 12px 14px;\n  overflow-y: auto;\n  overscroll-behavior: contain;\n}\n.mpc-scroll {\n  flex: 1;\n  min-height: 0;\n  display: flex;\n  flex-direction: column;\n  padding: 14px;\n  overflow-y: auto;\n  overscroll-behavior: contain;\n}\n/* 编辑器：一屏放下，正文框跟着面板长高；只有面板被压得很矮时才滚动 */\n.mpc-fit {\n  flex: 1;\n  min-height: 0;\n  display: flex;\n  flex-direction: column;\n  padding: 14px;\n  overflow-y: auto;\n  overscroll-behavior: contain;\n}\n.mpc-empty {\n  grid-column: 1/-1;\n  margin: 0;\n  padding: 28px 8px;\n  text-align: center;\n  color: var(--mpc-ink2);\n  font-size: 13px;\n}\n.mpc-card {\n  position: relative;\n  min-width: 0;\n  display: flex;\n  flex-direction: column;\n  gap: 6px;\n  padding: 12px;\n  box-sizing: border-box;\n  border: 1px solid var(--mpc-line2);\n  border-radius: var(--dsw-radius-md, 12px);\n  background: var(--mpc-card);\n  transition:\n    border-color 0.12s,\n    background-color 0.12s;\n}\n@media (hover: hover) {\n  .mpc-card:hover {\n    border-color: var(--mpc-line3);\n    background: var(--mpc-card-hover);\n  }\n}\n.mpc-card[data-active='true'] {\n  border-color: var(--mpc-focus);\n  box-shadow: 0 0 0 2px var(--mpc-focus-weak);\n}\n.mpc-card-head {\n  display: flex;\n  align-items: flex-start;\n  gap: 8px;\n  min-height: 26px;\n}\n.mpc-card-head h4 {\n  flex: 1;\n  min-width: 0;\n  margin: 0;\n  padding-top: 2px;\n  font-size: 14px;\n  font-weight: 600;\n  line-height: 22px;\n  overflow-wrap: anywhere;\n}\n.mpc-tag {\n  display: inline-block;\n  height: 18px;\n  margin-left: 6px;\n  padding: 0 7px;\n  border-radius: 999px;\n  background: var(--mpc-well);\n  color: var(--mpc-ink2);\n  font-size: 11px;\n  font-weight: 400;\n  line-height: 18px;\n  vertical-align: 1px;\n  white-space: nowrap;\n}\n/* 卡片最下面一行的标签小片（我的卡片是这一行本身，公共卡片包在 .mpc-card-foot 里）；没有标签就不渲染 */\n.mpc-card-tags {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 4px;\n  margin-top: auto;\n}\n.mpc-card-tags .mpc-tag {\n  margin-left: 0;\n}\n.mpc-card p {\n  margin: 0;\n  display: -webkit-box;\n  -webkit-box-orient: vertical;\n  -webkit-line-clamp: 2;\n  overflow: hidden;\n  color: var(--mpc-ink2);\n  font-size: 13px;\n  line-height: 1.6;\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n/* 卡片动作固定在右上角：编辑、删除、提示、复制（图标按钮）｜ 插入（主色图标按钮） */\n.mpc-acts {\n  position: relative;\n  flex: none;\n  display: flex;\n  align-items: center;\n  gap: 2px;\n}\n.mpc-icon {\n  position: relative;\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 26px;\n  height: 26px;\n  padding: 0;\n  border: 0;\n  border-radius: var(--dsw-radius-sm, 8px);\n  background: transparent;\n  color: var(--mpc-ink2);\n  cursor: pointer;\n}\n.mpc-icon svg {\n  width: 15px;\n  height: 15px;\n}\n@media (hover: hover) {\n  .mpc-icon:hover {\n    background: var(--mpc-hover);\n    color: var(--mpc-text);\n  }\n  .mpc-icon[data-mpc-act='delete']:hover {\n    background: var(--mpc-danger-weak);\n    color: var(--mpc-danger);\n  }\n}\n.mpc-icon:active {\n  background: var(--mpc-active);\n}\n.mpc-icon:focus-visible {\n  outline: var(--dsw-focus-ring-width, 2px) solid var(--mpc-focus);\n  outline-offset: -1px;\n}\n.mpc-icon:disabled {\n  opacity: 0.4;\n  cursor: not-allowed;\n}\n.mpc-icon-primary {\n  background: var(--mpc-fill);\n  color: var(--mpc-on-fill);\n}\n@media (hover: hover) {\n  .mpc-icon-primary:hover {\n    background: var(--mpc-fill-hover);\n    color: var(--mpc-on-fill);\n  }\n}\n.mpc-icon[data-armed='true'] {\n  background: var(--mpc-danger);\n  color: var(--mpc-on-fill);\n}\n.mpc-icon[data-mpc-act='tips'][data-open='true'] {\n  background: var(--mpc-active);\n  color: var(--mpc-text);\n}\n/* 角标：键入与复制次数，0 不渲染；绝对定位在图标右上角，不占按钮布局、不挤图标 */\n.mpc-badge {\n  position: absolute;\n  top: -3px;\n  right: -3px;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  box-sizing: border-box;\n  min-width: 14px;\n  height: 14px;\n  padding: 0 3px;\n  border: 1px solid var(--mpc-line4);\n  border-radius: 999px;\n  background: var(--mpc-raised);\n  color: var(--mpc-text);\n  font-size: 9px;\n  font-weight: 600;\n  line-height: 1;\n  font-variant-numeric: tabular-nums;\n  pointer-events: none;\n}\n/* 提示浮层：固定定位（坐标相对视口，和面板自己的落点同一套），所以列表的 overflow 裁不到它；\n   落点由 trigger-model 的 placeTips 先按面板 padding box 内坐标算，再由 trigger-panel 加回面板原点换算成视口坐标，\n   量完之前不可见。不占布局，不撑高卡片、不改列表排布 */\n.mpc-tips {\n  position: fixed;\n  z-index: 2;\n  display: block;\n  width: 260px;\n  max-width: calc(100% - 12px);\n  box-sizing: border-box;\n  padding: 8px 10px;\n  overflow-y: auto;\n  overscroll-behavior: contain;\n  border: 1px solid var(--mpc-line2);\n  border-radius: var(--dsw-radius-sm, 8px);\n  background: var(--mpc-raised);\n  box-shadow: var(--mpc-shadow);\n  animation: mpc-fade 0.12s ease-out;\n}\n.mpc-tips-text {\n  display: block;\n  color: var(--mpc-ink2);\n  font-size: 12px;\n  line-height: 1.6;\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n/* 公共卡片最下面一行：来源指示（shared 是锁形图标，dynamic 是文字）后面跟标签小片 */\n.mpc-card-foot {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  min-height: 18px;\n  margin-top: auto;\n  color: var(--mpc-ink2);\n  font-size: 12px;\n}\n.mpc-card-foot .mpc-card-tags {\n  margin-top: 0;\n}\n.mpc-card-foot .mpc-src {\n  flex: 0 1 auto;\n}\n.mpc-lock {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  color: var(--mpc-ink3);\n}\n.mpc-lock svg {\n  width: 13px;\n  height: 13px;\n}\n.mpc-src {\n  flex: 1;\n  min-width: 0;\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n}\n.mpc-uses {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  gap: 10px;\n  white-space: nowrap;\n}\n.mpc-use {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  font-variant-numeric: tabular-nums;\n}\n.mpc-use svg {\n  width: 13px;\n  height: 13px;\n  color: var(--mpc-ink3);\n}\n/* 悬浮详情：贴卡片侧面的浮层，用宿主的第三层底色与浮层阴影 */\n.mpc-detail {\n  position: fixed;\n  z-index: 3;\n  box-sizing: border-box;\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  padding: 12px 14px;\n  overflow: hidden;\n  border-radius: var(--dsw-radius-md, 12px);\n  background: var(--mpc-raised);\n  box-shadow: var(--mpc-shadow);\n  animation: mpc-fade 0.12s ease-out;\n}\n.mpc-detail h5 {\n  margin: 0;\n  font-size: 14px;\n  font-weight: 600;\n  line-height: 1.4;\n  overflow-wrap: anywhere;\n}\n.mpc-detail-tags {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 4px;\n}\n.mpc-detail-tags .mpc-tag {\n  margin-left: 0;\n}\n.mpc-detail p {\n  flex: 1;\n  min-height: 0;\n  margin: 0;\n  overflow-y: auto;\n  overscroll-behavior: contain;\n  color: var(--mpc-ink2);\n  font-size: 13px;\n  line-height: 1.6;\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n.mpc-detail-foot {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  color: var(--mpc-ink2);\n  font-size: 12px;\n}\n/* 设置与编辑器表单 */\n.mpc-form {\n  display: flex;\n  flex-direction: column;\n  gap: 14px;\n}\n.mpc-editor {\n  flex: 1;\n  gap: 10px;\n}\n/* 标题与标签并排，正文框吃掉剩余高度 */\n.mpc-row {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);\n  gap: 10px;\n}\n.mpc-field {\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n  min-width: 0;\n}\n.mpc-field-text {\n  flex: 1;\n}\n.mpc-field-text .mpc-textarea {\n  flex: 1;\n  min-height: 96px;\n  resize: none;\n}\n/* 提示框固定三行高、紧凑、不可拖拽；正文框让出高度，编辑页仍然一屏放下 */\n.mpc-field-tips {\n  flex: none;\n}\n.mpc-field-tips .mpc-textarea {\n  flex: none;\n  min-height: 0;\n  padding: 6px 10px;\n  line-height: 1.5;\n  resize: none;\n}\n.mpc-input,\n.mpc-textarea {\n  box-sizing: border-box;\n  width: 100%;\n  min-width: 0;\n  border: 1px solid var(--mpc-line2);\n  border-radius: var(--dsw-radius-sm, 8px);\n  background: var(--mpc-raised);\n  color: var(--mpc-text);\n  font: inherit;\n  font-size: 13px;\n  outline: none;\n}\n.mpc-input {\n  height: 32px;\n  padding: 0 10px;\n}\n.mpc-textarea {\n  min-height: 120px;\n  padding: 8px 10px;\n  line-height: 1.6;\n  resize: vertical;\n}\n.mpc-input::placeholder,\n.mpc-textarea::placeholder {\n  color: var(--mpc-ink4);\n}\n.mpc-input:focus,\n.mpc-textarea:focus {\n  border-color: var(--mpc-focus);\n  box-shadow: 0 0 0 2px var(--mpc-focus-weak);\n}\n/* 快捷编辑态：每行一个输入框 + 上移 / 下移 / 删除 */\n.mpc-qedit {\n  gap: 8px;\n}\n.mpc-qedit-row {\n  display: flex;\n  align-items: center;\n  gap: 4px;\n}\n.mpc-qedit-row .mpc-input {\n  flex: 1;\n  min-width: 0;\n  height: 30px;\n}\n.mpc-qedit-add {\n  align-self: flex-start;\n  margin-top: 2px;\n}\n.mpc-qedit-note {\n  margin: 0;\n  color: var(--mpc-ink2);\n  font-size: 12px;\n  line-height: 18px;\n}\n/* 设置页：两栏；每个分区是「标题 + 副标题 + 卡片」，标题与副标题分出主次 */\n.mpc-settings {\n  display: grid;\n  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);\n  gap: 0 36px;\n  align-items: start;\n}\n.mpc-col {\n  display: flex;\n  flex-direction: column;\n  gap: 20px;\n  min-width: 0;\n}\n.mpc-sec {\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n  min-width: 0;\n}\n.mpc-sec-title {\n  margin: 0;\n  color: var(--mpc-text);\n  font-size: 14px;\n  font-weight: 600;\n  line-height: 20px;\n}\n.mpc-sec-sub {\n  margin: 0;\n  color: var(--mpc-ink2);\n  font-size: 12px;\n  line-height: 18px;\n}\n.mpc-box {\n  box-sizing: border-box;\n  min-width: 0;\n  margin-top: 4px;\n  padding: 10px 12px;\n  border: 1px solid var(--mpc-line);\n  border-radius: var(--dsw-radius-md, 12px);\n  background: var(--mpc-card);\n}\n.mpc-auto {\n  display: flex;\n  flex-direction: column;\n  justify-content: center;\n  gap: 6px;\n  min-height: 48px;\n}\n/* 自动刷新：第一行是状态与开关，第二行是定时任务的任务名与频率 */\n.mpc-auto-row {\n  display: flex;\n  align-items: center;\n  gap: 12px;\n  min-width: 0;\n}\n.mpc-task {\n  margin: 0;\n  color: var(--mpc-ink3);\n  font-size: 12px;\n  line-height: 18px;\n}\n/* 数据目录校验结果：输入框下方固定一行，图标 + 解析后的路径 + 结论；放不下时省略 */\n.mpc-check {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  height: 18px;\n  min-width: 0;\n  margin: 6px 0 0;\n  color: var(--mpc-ink2);\n  font-size: 12px;\n  line-height: 18px;\n}\n.mpc-check > svg {\n  flex: none;\n  width: 14px;\n  height: 14px;\n}\n.mpc-check[data-status='ok'] {\n  color: var(--mpc-good);\n}\n.mpc-check[data-status='bad'] {\n  color: var(--mpc-warn);\n}\n.mpc-check[data-status=''] {\n  color: var(--mpc-ink3);\n}\n.mpc-check-path {\n  flex: 1 1 auto;\n  min-width: 0;\n  overflow: hidden;\n  white-space: nowrap;\n  text-overflow: ellipsis;\n}\n.mpc-check-text {\n  flex: 0 1 auto;\n  min-width: 0;\n  overflow: hidden;\n  white-space: nowrap;\n  text-overflow: ellipsis;\n}\n.mpc-tip {\n  flex: 1;\n  min-width: 0;\n  margin: 0;\n  color: var(--mpc-ink2);\n  font-size: 12px;\n  line-height: 18px;\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n}\n/* 自动刷新的状态前面一颗圆点：开启是成功色，关闭是三级文字色 */\n.mpc-tip[data-mpc-auto-tip]::before {\n  content: '';\n  display: inline-block;\n  width: 6px;\n  height: 6px;\n  margin-right: 7px;\n  border-radius: 50%;\n  background: var(--mpc-ink3);\n  vertical-align: 1px;\n}\n.mpc-tip[data-mpc-auto-tip][data-on='true']::before {\n  background: var(--mpc-good);\n}\n/* 开关：形态抄宿主的 Switch（36×20，轨道 border-l3 / brand-primary，滑块 16） */\n.mpc-switch {\n  position: relative;\n  flex: none;\n  width: 36px;\n  height: 20px;\n}\n.mpc-switch input {\n  position: absolute;\n  inset: 0;\n  z-index: 1;\n  width: 100%;\n  height: 100%;\n  margin: 0;\n  opacity: 0;\n  cursor: pointer;\n}\n.mpc-switch span {\n  position: absolute;\n  inset: 0;\n  border-radius: 999px;\n  background: var(--mpc-line3);\n  transition: background 0.12s ease;\n}\n.mpc-switch span::after {\n  content: '';\n  position: absolute;\n  top: 2px;\n  left: 2px;\n  width: 16px;\n  height: 16px;\n  border-radius: 50%;\n  background: var(--dsw-alias-switch-thumb, #ffffff);\n  transition:\n    transform 0.12s ease,\n    background-color 0.12s ease;\n}\n.mpc-switch input:checked + span {\n  background: var(--mpc-fill);\n}\n.mpc-switch input:checked + span::after {\n  background: var(--mpc-on-fill);\n  transform: translateX(16px);\n}\n.mpc-switch input:disabled {\n  cursor: not-allowed;\n}\n.mpc-switch input:disabled + span {\n  opacity: 0.5;\n}\n.mpc-switch input:focus-visible + span {\n  outline: var(--dsw-focus-ring-width, 2px) solid var(--mpc-focus);\n  outline-offset: 2px;\n}\n/* 提示词文件：一张卡片三行，每行是「文件名 + 权限胶囊 + 状态」和一句说明 */\n.mpc-files {\n  margin: 4px 0 0;\n  padding: 0 12px;\n  list-style: none;\n}\n.mpc-file {\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n  padding: 10px 0;\n  border-top: 1px solid var(--mpc-line);\n}\n.mpc-file:first-child {\n  border-top: 0;\n}\n.mpc-file-head {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  min-width: 0;\n}\n.mpc-file-name {\n  color: var(--mpc-text);\n  font:\n    600 13px/20px ui-monospace,\n    SFMono-Regular,\n    Menlo,\n    monospace;\n}\n.mpc-pill {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  height: 18px;\n  padding: 0 7px;\n  border-radius: 999px;\n  background: var(--mpc-well);\n  color: var(--mpc-ink2);\n  font-size: 11px;\n  font-weight: 500;\n  line-height: 1;\n  white-space: nowrap;\n}\n/* 可读写的文件用实心胶囊，和只读一眼能分开 */\n.mpc-pill[data-write='true'] {\n  background: var(--mpc-text);\n  color: var(--mpc-panel);\n}\n.mpc-file-status {\n  flex: 1;\n  min-width: 0;\n  color: var(--mpc-text);\n  font-size: 13px;\n  font-weight: 500;\n  font-variant-numeric: tabular-nums;\n  text-align: right;\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n}\n.mpc-file-status[data-failed='true'] {\n  color: var(--mpc-warn);\n}\n/* shared.json 行的「载入默认」：状态右边的文字按钮，比表头的动作矮一号 */\n.mpc-file-load {\n  height: 24px;\n}\n.mpc-file-desc {\n  margin: 0;\n  color: var(--mpc-ink2);\n  font-size: 12px;\n  line-height: 18px;\n}\n/* 窄面板：两栏收成一栏，主体自己滚动 */\n@container mpc-pop (max-width: 680px) {\n  .mpc-settings {\n    grid-template-columns: minmax(0, 1fr);\n    gap: 20px;\n  }\n}\n/* 很窄的面板：表头先让出名字，保证页签、动作和 X 不打架 */\n@container mpc-pop (max-width: 520px) {\n  .mpc-pop-title {\n    display: none;\n  }\n}\n/* 第四段：底栏。只有统一的提示区；动作都在表头右侧 */\n.mpc-foot {\n  flex: none;\n  display: flex;\n  align-items: center;\n  gap: 12px;\n  box-sizing: border-box;\n  height: 48px;\n  padding: 0 14px;\n  border-top: 1px solid var(--mpc-line2);\n}\n.mpc-hint {\n  flex: 1;\n  min-width: 0;\n  display: flex;\n  align-items: center;\n  height: 28px;\n}\n.mpc-txt {\n  min-width: 0;\n  max-width: 100%;\n  box-sizing: border-box;\n  color: var(--mpc-ink2);\n  font-size: 12px;\n  line-height: 28px;\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n}\n/* 有话要说时套一层胶囊底色；文字左缘不动，胶囊向左多伸出 8px */\n.mpc-hint[data-tone='warn'] .mpc-txt,\n.mpc-hint[data-tone='good'] .mpc-txt {\n  margin-left: -8px;\n  padding: 0 8px;\n  border-radius: var(--dsw-radius-sm, 8px);\n}\n.mpc-hint[data-tone='warn'] .mpc-txt {\n  background: var(--mpc-warn-weak);\n  color: var(--mpc-warn);\n}\n.mpc-hint[data-tone='good'] .mpc-txt {\n  background: var(--mpc-good-weak);\n  color: var(--mpc-good);\n}\n.mpc-btn {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  gap: 5px;\n  height: 30px;\n  padding: 0 12px;\n  border: 0;\n  border-radius: var(--dsw-radius-sm, 8px);\n  background: transparent;\n  color: var(--mpc-ink2);\n  font: inherit;\n  font-size: 13px;\n  line-height: 1;\n  white-space: nowrap;\n  cursor: pointer;\n}\n.mpc-btn svg {\n  width: 15px;\n  height: 15px;\n}\n@media (hover: hover) {\n  .mpc-btn:hover {\n    background: var(--mpc-hover);\n    color: var(--mpc-text);\n  }\n}\n.mpc-btn:active {\n  background: var(--mpc-active);\n}\n.mpc-btn:focus-visible {\n  outline: var(--dsw-focus-ring-width, 2px) solid var(--mpc-focus);\n  outline-offset: 1px;\n}\n.mpc-btn:disabled {\n  opacity: 0.4;\n  cursor: not-allowed;\n}\n.mpc-btn-primary {\n  background: var(--mpc-fill);\n  color: var(--mpc-on-fill);\n  font-weight: 500;\n}\n@media (hover: hover) {\n  .mpc-btn-primary:hover {\n    background: var(--mpc-fill-hover);\n    color: var(--mpc-on-fill);\n  }\n}\n@keyframes mpc-fade {\n  from {\n    opacity: 0;\n  }\n  to {\n    opacity: 1;\n  }\n}\n@keyframes mpc-rise {\n  from {\n    opacity: 0;\n    transform: translateY(6px);\n  }\n  to {\n    opacity: 1;\n    transform: none;\n  }\n}\n@media (prefers-reduced-motion: reduce) {\n  .mpc-scrim,\n  .mpc-pop,\n  .mpc-detail,\n  .mpc-card,\n  .mpc-tabs-ind,\n  .mpc-switch span,\n  .mpc-switch span::after {\n    animation: none;\n    transition: none;\n  }\n}\n/* 覆盖确认对话框：套面板同一套 token */\n.mpc-dialog {\n  width: min(520px, calc(100% - 32px));\n  max-height: calc(100% - 48px);\n  box-sizing: border-box;\n  margin: auto;\n  padding: 16px 18px;\n  overflow-y: auto;\n  border: 1px solid var(--mpc-line2);\n  border-radius: var(--dsw-radius-xl, 20px);\n  background: var(--mpc-panel);\n  box-shadow: var(--mpc-shadow);\n  color: var(--mpc-text);\n  font-size: 13px;\n  line-height: 1.5;\n}\n.mpc-dialog::backdrop {\n  background: color-mix(in srgb, var(--mpc-text) 32%, transparent);\n}\n.mpc-dialog-sub {\n  margin: 4px 0 12px;\n  color: var(--mpc-ink2);\n  font-size: 12px;\n  line-height: 18px;\n}\n.mpc-dialog-acts {\n  display: flex;\n  justify-content: flex-end;\n  gap: 8px;\n  margin-top: 12px;\n}\n";
 
 // src/client/index.ts
 var SLOT = "conversation.input.left";

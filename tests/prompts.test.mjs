@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmod, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import {
@@ -19,9 +19,7 @@ import { bigSource, entry, file } from './support/prompts.mjs'
 import { snapshotTree, withTempDir } from './support/temp.mjs'
 
 const PROMPTS = 'prompts.json'
-const LEGACY_PROMPTS = 'prompts.md'
 const SHARED = 'shared.json'
-const LEGACY_SHARED = 'shared.md'
 const DYNAMIC = 'dynamic.json'
 const SETTINGS = 'settings.json'
 const STATE = 'state.json'
@@ -557,138 +555,6 @@ test('写 prompts.json 永远不会动 shared.json 与 dynamic.json', async () =
   })
 })
 
-test('列我的：只有旧版 prompts.md 时先迁移成 prompts.json，旧文件改名为备份，条目不变', async () => {
-  await withTempDir('prompts', async (root) => {
-    const { data, call } = await fixture(root)
-    const legacy = [
-      '# 前言',
-      '',
-      '## A',
-      '标签: x',
-      '正文',
-      'tips: 来源',
-      '用法',
-      '',
-      '## B',
-      '正文二',
-      '',
-    ].join('\n')
-    await writeFile(join(data, LEGACY_PROMPTS), legacy)
-
-    const listed = await call('list-mine')
-    assert.equal(listed.path, join(data, PROMPTS))
-    assert.equal(listed.problem, '')
-    assert.deepEqual(
-      listed.prompts.map(({ title, text, tips, tags }) => ({ title, text, tips, tags })),
-      [
-        { title: 'A', text: '正文', tips: '来源\n用法', tags: ['x'] },
-        { title: 'B', text: '正文二', tips: '', tags: [] },
-      ],
-    )
-    assert.equal(
-      await readFile(join(data, PROMPTS), 'utf8'),
-      file([entry('A', '正文', '来源\n用法', ['x']), entry('B', '正文二')]),
-    )
-    const names = (await readdir(data)).sort()
-    assert.equal(names.length, 2)
-    assert.equal(names[0], PROMPTS)
-    assert.match(names[1], /^prompts\.md\.bak-\d{8}-\d{6}$/)
-    assert.equal(await readFile(join(data, names[1]), 'utf8'), legacy, '旧文件原样留作备份')
-
-    // 再读一次：JSON 已在，不再迁移，目录不再变化。
-    const again = await call('list-mine')
-    assert.equal(again.path, join(data, PROMPTS))
-    assert.deepEqual(again.prompts, listed.prompts)
-    assert.deepEqual((await readdir(data)).sort(), names)
-  })
-})
-
-test('列我的：迁移失败时仍返回旧文件的内容，path 是旧文件，写操作拒绝并说明原因', async () => {
-  await withTempDir('prompts', async (root) => {
-    const { data, call } = await fixture(root)
-    await writeFile(join(data, LEGACY_PROMPTS), '## A\n正文\n')
-    // 目录只读：写不出 prompts.json，迁移失败，目录里只留着旧文件。
-    await chmod(data, 0o500)
-
-    const listed = await call('list-mine')
-    assert.equal(listed.path, join(data, LEGACY_PROMPTS))
-    assert.equal(listed.problem, '')
-    assert.deepEqual(
-      listed.prompts.map(({ title, text }) => ({ title, text })),
-      [{ title: 'A', text: '正文' }],
-    )
-    assert.deepEqual(await readdir(data), [LEGACY_PROMPTS])
-
-    await assert.rejects(
-      () => call('create-prompt', { title: 'B', text: '正文' }),
-      (error) =>
-        error instanceof PromptsFileBrokenError &&
-        error.codeName === 'PROMPTS_FILE_BROKEN' &&
-        error.details.message ===
-          messages.legacyNotMigrated(
-            LEGACY_PROMPTS,
-            PROMPTS,
-            messages.fileWriteFailed(PROMPTS, 'EACCES'),
-          ),
-    )
-    await chmod(data, 0o700)
-    assert.deepEqual(await readdir(data), [LEGACY_PROMPTS])
-
-    // 目录恢复可写后，下一次读取完成迁移。
-    const again = await call('list-mine')
-    assert.equal(again.path, join(data, PROMPTS))
-    assert.equal(again.problem, '')
-    assert.equal((await readdir(data)).length, 2)
-  })
-})
-
-test('列我的：prompts.json 在时忽略旧文件，旧文件一个字节都不动', async () => {
-  await withTempDir('prompts', async (root) => {
-    const { data, call } = await fixture(root)
-    const legacy = '## 旧\n旧正文\n'
-    await writeFile(join(data, PROMPTS), file([entry('新', '新正文')]))
-    await writeFile(join(data, LEGACY_PROMPTS), legacy)
-
-    const listed = await call('list-mine')
-    assert.equal(listed.path, join(data, PROMPTS))
-    assert.deepEqual(
-      listed.prompts.map(({ title, text }) => ({ title, text })),
-      [{ title: '新', text: '新正文' }],
-    )
-    assert.deepEqual((await readdir(data)).sort(), [LEGACY_PROMPTS, PROMPTS].sort())
-    assert.equal(await readFile(join(data, LEGACY_PROMPTS), 'utf8'), legacy)
-
-    // JSON 格式错时也只用 JSON：报 JSON 的问题，旧文件照样不动。
-    await writeFile(join(data, PROMPTS), 'not json')
-    const broken = await call('list-mine')
-    assert.equal(broken.path, join(data, PROMPTS))
-    assert.equal(broken.problem, messages.fileNotJson(PROMPTS))
-    assert.deepEqual(broken.prompts, [])
-    assert.equal(await readFile(join(data, LEGACY_PROMPTS), 'utf8'), legacy)
-  })
-})
-
-test('列我的：旧文件格式错时报旧文件名，不写任何文件，写操作按旧文件的问题拒绝', async () => {
-  await withTempDir('prompts', async (root) => {
-    const { data, call } = await fixture(root)
-    await writeFile(join(data, LEGACY_PROMPTS), '没有小节\n')
-
-    const listed = await call('list-mine')
-    assert.equal(listed.path, join(data, LEGACY_PROMPTS))
-    assert.equal(listed.problem, messages.fileNoHeading(LEGACY_PROMPTS))
-    assert.deepEqual(listed.prompts, [])
-    assert.deepEqual(await readdir(data), [LEGACY_PROMPTS])
-
-    await assert.rejects(
-      () => call('create-prompt', { title: 'B', text: '正文' }),
-      (error) =>
-        error instanceof PromptsFileBrokenError &&
-        error.details.message === messages.fileNoHeading(LEGACY_PROMPTS),
-    )
-    assert.deepEqual(await readdir(data), [LEGACY_PROMPTS])
-  })
-})
-
 test('列公共：shared.json 与 dynamic.json 各自读取、各自失败，互不影响', async () => {
   await withTempDir('prompts', async (root) => {
     const { data, call } = await fixture(root)
@@ -841,26 +707,6 @@ test('列公共：shared.json 与 dynamic.json 各自读取、各自失败，互
     const both = await call('list-public')
     assert.equal(both.shared.problem, '')
     assert.equal(both.dynamic.problem, messages.dynamicNotJson)
-  })
-})
-
-test('列公共：只有旧版 shared.md 时先迁移成 shared.json，旧文件改名为备份', async () => {
-  await withTempDir('prompts', async (root) => {
-    const { data, call } = await fixture(root)
-    const legacy = '## 公共\n标签: 写作\n公共正文\n\ntips:\n来源\n'
-    await writeFile(join(data, LEGACY_SHARED), legacy)
-
-    const listed = await call('list-public')
-    assert.equal(listed.shared.path, join(data, SHARED))
-    assert.equal(listed.shared.problem, '')
-    assert.deepEqual(
-      listed.shared.prompts.map(({ title, text, tips, tags }) => ({ title, text, tips, tags })),
-      [{ title: '公共', text: '公共正文', tips: '来源', tags: ['写作'] }],
-    )
-    const names = (await readdir(data)).sort()
-    assert.deepEqual(names.slice(0, 1), [SHARED])
-    assert.match(names[1], /^shared\.md\.bak-\d{8}-\d{6}$/)
-    assert.equal(await readFile(join(data, names[1]), 'utf8'), legacy)
   })
 })
 

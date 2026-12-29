@@ -4,8 +4,7 @@
  *
  * 外壳负责遮罩、浮层定位和「把文字放进输入框」，把宿主能力映射成 PanelHost 交给共用面板。
  * 宿主的差别全部收在 PanelHost 里：没有 insert 就不显示「键入」；没有 requestClose 就不显示 X、
- * 也不监听点外面；没有 send 就不显示快捷输入行；
- * embedded 打开页面附加项（复制前的变量填空、使用统计、更详细的卡片与设置信息）；DSH 浮层恒为 false。
+ * 也不监听点外面；没有 send 就不显示快捷输入行。
  * 页签与表头动作两边相同：我的 / 公共 / 设置三个页签，新建、请求刷新、撤销与保存。
  * 数据层只经 props.tools 调本插件的宿主动作。
  * 外框在四个视图里是同一套：表头（图标 + magic + 页签 + 当前视图的动作 + X）、
@@ -16,7 +15,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { MutableRefObject, RefObject } from 'react'
 import type { PanelTools } from '../shared/panel.ts'
-import { copy, pageCopy } from './trigger-copy.ts'
+import { copy } from './trigger-copy.ts'
 import { composerSeat, draftText, findComposer, findPanelAnchor, insideComposer } from './trigger-dom.ts'
 import {
   AddIcon,
@@ -45,13 +44,10 @@ import {
   TABS,
   addedCardIds,
   autoRefreshTip,
-  cardLinks,
   cardsOf,
   checkDraft,
   clampIndex,
   columnCount,
-  countCharacters,
-  deriveStats,
   describeFailure,
   draftFrom,
   draftWith,
@@ -84,7 +80,6 @@ import {
   searchNeedle,
   sendInto,
   settingsDirty,
-  storePath,
   stepIndex,
   tagCounts,
   variablesOf,
@@ -120,7 +115,7 @@ const SCHEDULE_CLOSE_DELAY = 1200
 
 /** 面板落在哪种宿主里：两种外壳各自把宿主能力映射成这一份约定。 */
 export interface PanelHost {
-  /** 会话标识：变了就整体重读并重置界面；嵌在页面里时传固定值。 */
+  /** 会话标识：变了就整体重读并重置界面。 */
   sessionId: string
   /** 把文字放进会话输入框（DSH 浮层）；没有就不显示「键入」，回车也不键入，保存设置后只保存。 */
   insert: ((text: string) => InsertOutcomeLike) | null
@@ -130,16 +125,10 @@ export interface PanelHost {
   requestClose: (() => void) | null
   /** 键入成功、或定时任务指令放进输入框之后的收尾：浮层收起并把焦点交还输入框。 */
   settle: (() => void) | null
-  /** 入口在关闭前问一次：有未保存改动就拒绝；页面没有关闭这回事，传 null。 */
+  /** 入口在关闭前问一次：有未保存改动就拒绝。 */
   guardRef: MutableRefObject<(() => boolean) | null> | null
   /** 点在这些目标上不算点外面（DSH：触发按钮与输入框）。 */
   exempt: ((target: Node) => boolean) | null
-  /** 嵌在页面里：带变量填空、统计与更详细的卡片和设置信息；键盘只在焦点落进面板时响应。 */
-  embedded: boolean
-  /** 重读信号：变了就只重读四个文件，不动界面状态（窗口回到前台、别的窗口保存了设置时用）。 */
-  reloadKey?: number
-  /** 设置保存成功后通知（页面用它广播设置变更信号）。 */
-  onSettingsSaved?: () => void
 }
 
 /** insert 的返回形状；与 trigger-model 的 InsertOutcome 同构，这里只为了不让宿主类型漏进组件签名。 */
@@ -167,135 +156,9 @@ function callOptions(signal?: AbortSignal): { signal?: AbortSignal } | undefined
   return signal ? { signal } : undefined
 }
 
-/** 正文片段：普通文本，或一个 {{变量}}。 */
-interface TextSegment {
-  kind: 'text' | 'variable'
-  /** 变量的名字（去掉花括号与首尾空白）；普通文本段是文本本身。 */
-  value: string
-  /** 原文里的写法，变量段原样保留 {{…}}。 */
-  raw: string
-}
-
-/*
- * 页面模式的变量填空与正文高亮：识别比 trigger-model 的 variablesOf 严（不认跨行或带花括号的写法）。
- * variablesOf 是编辑器里「{{变量}} N 个」的口径（#W38 基线），两处各自保留。
- * 这几个函数只在嵌进页面时用到，留在本文件里，不进 DSH 浮层那一侧的纯逻辑模块。
- */
-const FILL_PATTERN = /\{\{\s*([^{}\n]+?)\s*\}\}/g
-
-/** 正文里的变量名，按出现顺序去重：重名变量只列一次。 */
-function fillNames(text: string): string[] {
-  const names: string[] = []
-  for (const match of text.matchAll(FILL_PATTERN)) {
-    const name = match[1]
-    if (!names.includes(name)) names.push(name)
-  }
-  return names
-}
-
-/** 还没填的变量个数；只填了空白的算没填。 */
-function unfilledCount(text: string, values: Readonly<Record<string, string>>): number {
-  return fillNames(text).filter((name) => (values[name] ?? '').trim() === '').length
-}
-
-/** 用填好的值替换变量；没填的保留原文写法。 */
-function fillVariables(text: string, values: Readonly<Record<string, string>>): string {
-  return text.replace(FILL_PATTERN, (raw: string, name: string) => {
-    const value = values[name] ?? ''
-    return value.trim() === '' ? raw : value
-  })
-}
-
-/** 把正文切成普通文本与变量两类片段，交给界面高亮。 */
-function fillSegments(text: string): TextSegment[] {
-  const segments: TextSegment[] = []
-  let cursor = 0
-  for (const match of text.matchAll(FILL_PATTERN)) {
-    const index = match.index ?? cursor
-    if (index > cursor)
-      segments.push({
-        kind: 'text',
-        value: text.slice(cursor, index),
-        raw: text.slice(cursor, index),
-      })
-    segments.push({ kind: 'variable', value: match[1], raw: match[0] })
-    cursor = index + match[0].length
-  }
-  if (cursor < text.length)
-    segments.push({ kind: 'text', value: text.slice(cursor), raw: text.slice(cursor) })
-  return segments
-}
-
-/** 已保存的设置在磁盘上的样子：format 1 加两个字段。 */
-function settingsPreview(form: SettingsForm): string {
-  return JSON.stringify(
-    { format: 1, homeData: form.homeData, autoRefresh: form.autoRefresh },
-    null,
-    2,
-  )
-}
-
-/** 变量填空对话框的状态：哪张卡片 + 各变量填好的值。 */
-interface FillState {
-  item: PromptCard
-  values: Record<string, string>
-}
-
-/** 页面里列表下方的使用统计：三项总数加前几名。 */
-function StatsSection({ stats }: { stats: ReturnType<typeof deriveStats> }) {
-  return (
-    <aside
-      className="mpc-stats"
-      role="listitem"
-      aria-label={pageCopy.stats.title}
-      data-mpc-stats="true"
-    >
-      <h5 className="mpc-stats-title">{pageCopy.stats.title}</h5>
-      <p className="mpc-stats-note">{pageCopy.stats.note}</p>
-      {stats.problem ? (
-        <p className="mpc-stats-problem" role="alert">
-          {stats.problem}
-        </p>
-      ) : null}
-      <dl className="mpc-facts">
-        <div>
-          <dt>{pageCopy.stats.copies}</dt>
-          <dd>{String(stats.totalCopies)}</dd>
-        </div>
-        <div>
-          <dt>{pageCopy.stats.inserts}</dt>
-          <dd>{String(stats.totalInserts)}</dd>
-        </div>
-        <div>
-          <dt>{pageCopy.stats.used}</dt>
-          <dd>{String(stats.usedPrompts)}</dd>
-        </div>
-      </dl>
-      {stats.top.length > 0 ? (
-        <ol className="mpc-rank">
-          {stats.top.map((row) => (
-            <li className="mpc-rank-row" key={row.id} data-mpc-rank={row.id}>
-              <span className="mpc-rank-title">{row.title || row.id}</span>
-              <span className="mpc-rank-counts">
-                {pageCopy.stats.count(row.copies, row.inserts)}
-              </span>
-              {row.lastUsedAt ? (
-                <span className="mpc-rank-time">{pageCopy.stats.lastUsed(row.lastUsedAt)}</span>
-              ) : null}
-            </li>
-          ))}
-        </ol>
-      ) : (
-        <p className="mpc-stats-empty">{stats.problem ? '' : pageCopy.stats.empty}</p>
-      )}
-      <p className="mpc-stats-note">{pageCopy.stats.insertNote}</p>
-    </aside>
-  )
-}
-
 export function MagicPanel(props: MagicPanelProps) {
   const { tools, host, panelRef } = props
-  const { embedded, insert, send, settle, requestClose } = host
+  const { insert, send, settle, requestClose } = host
   const floor = props.floor ?? 0
   const detailRef = useRef<HTMLDivElement>(null)
   const tipsRef = useRef<HTMLSpanElement>(null)
@@ -306,7 +169,6 @@ export function MagicPanel(props: MagicPanelProps) {
   const titleRef = useRef<HTMLInputElement>(null)
   /** 快捷编辑态的第一行输入框：进编辑态时键盘交给它。 */
   const quickFirstRef = useRef<HTMLInputElement>(null)
-  const dialogRef = useRef<HTMLDialogElement>(null)
   const loadDialogRef = useRef<HTMLDialogElement>(null)
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const showTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -317,12 +179,8 @@ export function MagicPanel(props: MagicPanelProps) {
   const dirtyRef = useRef(false)
   /** 设置表单有没有没保存的改动：重读时只读它，脏就不动表单。 */
   const formDirtyRef = useRef(false)
-  /** 上一次处理过的重读信号：挂载时的那一次不算，读取由会话那一段 effect 负责。 */
-  const reloadSeen = useRef(host.reloadKey)
   const navRef = useRef(false)
   const lastFocus = useRef('')
-  /** 页面一直挂着：挂载时不抢焦点，之后的切页签、进编辑器照常把键盘交给第一个输入框。 */
-  const skipFocus = useRef(embedded)
 
   const [tab, setTab] = useState<Tab>('mine')
   const [mode, setMode] = useState<Mode>('list')
@@ -357,8 +215,6 @@ export function MagicPanel(props: MagicPanelProps) {
   const [tipsBox, setTipsBox] = useState<TipsPlacement | null>(null)
   /** 只有键盘移动过才高亮当前卡片；鼠标操作不显示高亮。 */
   const [naved, setNaved] = useState(false)
-  /** 变量填空对话框开着哪张卡片；null 是没开（只在页面里）。 */
-  const [fill, setFill] = useState<FillState | null>(null)
   /** 「载入默认」在调用工具；独立于 busy，表头的「保存」不会因此变成「保存中…」。 */
   const [loadingDefault, setLoadingDefault] = useState(false)
   /** 覆盖确认对话框里的数字：shared.json 现有条数与默认条数；null 是没开。 */
@@ -553,17 +409,6 @@ export function MagicPanel(props: MagicPanelProps) {
     return () => controller.abort()
   }, [host.sessionId, loadAll, closeTips])
 
-  /* 页面一直挂着：重读信号来了只重读四个文件，界面状态一概不动 */
-  const reloadKey = host.reloadKey
-  useEffect(() => {
-    if (reloadKey === undefined || reloadKey === reloadSeen.current) return
-    reloadSeen.current = reloadKey
-    if (busy) return
-    const controller = new AbortController()
-    void loadAll(controller.signal, true)
-    return () => controller.abort()
-  }, [reloadKey, busy, loadAll])
-
   /* 搜索防抖 120ms，与原型一致 */
   useEffect(() => {
     const timer = setTimeout(() => setNeedle(searchNeedle(query)), 120)
@@ -599,10 +444,6 @@ export function MagicPanel(props: MagicPanelProps) {
   useEffect(() => {
     if (lastFocus.current === focusKey) return
     lastFocus.current = focusKey
-    if (skipFocus.current) {
-      skipFocus.current = false
-      return
-    }
     const fine =
       typeof window.matchMedia !== 'function' || window.matchMedia('(pointer: fine)').matches
     if (!fine) return
@@ -621,9 +462,6 @@ export function MagicPanel(props: MagicPanelProps) {
   const platform = settings ? settings.platform : 'posix'
   const items = useMemo(() => cardsOf(tab, mine, pub, platform), [tab, mine, pub, platform])
   const tags = useMemo(() => tagCounts(items), [items])
-  /** 页面卡片上的来源链接：id → 可打开的链接，只有动态提示词带 url。 */
-  const links = useMemo(() => (embedded ? cardLinks(pub) : null), [embedded, pub])
-
   /** 列表渲染用防抖后的搜索词；键盘操作用 visibleNow() 立即算。 */
   const visible = useMemo(() => filterCards(items, tag, needle), [items, tag, needle])
   const visibleNow = useCallback(
@@ -819,9 +657,9 @@ export function MagicPanel(props: MagicPanelProps) {
     [api],
   )
 
-  /** 写剪贴板、记一次复制、按钮上亮 900ms 对勾；页面里再在底栏说一声（带没填的变量个数）。 */
+  /** 写剪贴板、记一次复制、按钮上亮 900ms 对勾。 */
   const writeClipboard = useCallback(
-    async (item: PromptCard, text: string, unfilled: number) => {
+    async (item: PromptCard, text: string) => {
       try {
         if (!navigator.clipboard || !navigator.clipboard.writeText) {
           warn(copy.clipboard.unsupported, 2600)
@@ -836,51 +674,15 @@ export function MagicPanel(props: MagicPanelProps) {
       setCopied(item.id)
       if (copiedTimer.current) clearTimeout(copiedTimer.current)
       copiedTimer.current = setTimeout(() => setCopied(''), 900)
-      if (embedded)
-        good(
-          unfilled > 0
-            ? pageCopy.page.copiedWithUnfilled(item.title, unfilled)
-            : pageCopy.page.copied(item.title),
-        )
     },
-    [record, warn, good, embedded],
+    [record, warn],
   )
 
-  /** 点「复制」：浮层里正文原样复制；页面里正文带 {{变量}} 时先弹填空对话框，没填的保留原样。 */
+  /** 点「复制」：正文原样复制。 */
   const copyCard = useCallback(
-    (item: PromptCard) => {
-      if (embedded && fillNames(item.text).length > 0) {
-        hideDetail()
-        closeTips()
-        setFill({ item, values: {} })
-        return
-      }
-      return writeClipboard(item, item.text, 0)
-    },
-    [embedded, hideDetail, closeTips, writeClipboard],
+    (item: PromptCard) => writeClipboard(item, item.text),
+    [writeClipboard],
   )
-
-  /** 收起填空对话框：已经收起（cancel 事件先到）就不再调 close，免得来回触发。 */
-  const closeFill = useCallback(() => {
-    const node = dialogRef.current
-    if (node && node.open && typeof node.close === 'function') node.close()
-    setFill(null)
-  }, [])
-
-  /* 对话框挂上后用 showModal 打开：模态挡住页面其余部分，Esc 由 cancel 事件收回这里 */
-  useEffect(() => {
-    const node = fill ? dialogRef.current : null
-    if (node && !node.open && typeof node.showModal === 'function') node.showModal()
-  }, [fill])
-
-  const confirmFill = () => {
-    if (!fill) return
-    const left = unfilledCount(fill.item.text, fill.values)
-    const text = fillVariables(fill.item.text, fill.values)
-    const item = fill.item
-    closeFill()
-    void writeClipboard(item, text, left)
-  }
 
   /** 点「键入」：正文原样写进输入框（`{{变量}}` 也原样），成功就收起面板，中间不弹任何编辑框。 */
   const commitInsert = useCallback(
@@ -1155,7 +957,6 @@ export function MagicPanel(props: MagicPanelProps) {
     try {
       const value = await api.saveSettings({ homeData, autoRefresh: form.autoRefresh })
       applySettings(value)
-      host.onSettingsSaved?.()
       const [m, p, q] = await Promise.all([
         settled(api.listMine()),
         settled(api.listPublic()),
@@ -1167,7 +968,7 @@ export function MagicPanel(props: MagicPanelProps) {
       if (q.ok) setQuick(q.value)
       const failure = !m.ok ? m.failure : !p.ok ? p.failure : !q.ok ? q.failure : null
       // 开关变了、而且这里能把文字放进输入框：把建任务或删任务的指令放进去，用户发送后生效。
-      // 没有输入框（页面）时开关变了也只算保存：下面按普通保存报结果。
+      // 没有输入框时开关变了也只算保存：下面按普通保存报结果。
       if (value.autoRefresh === before || !insert) {
         if (failure === null) good(copy.settings.saved)
         else warn(copy.rereadFailed(copy.settings.saved, describeFailure(failure)))
@@ -1320,12 +1121,6 @@ export function MagicPanel(props: MagicPanelProps) {
 
   const keyHandler = useRef<(event: KeyboardEvent) => void>(() => {})
   keyHandler.current = (event: KeyboardEvent) => {
-    if (embedded) {
-      // 页面一直挂着：只管落在面板里的按键，不劫持工作台其它输入
-      const panel = panelRef.current
-      const target = event.target
-      if (!panel || !(target instanceof Node) || !panel.contains(target)) return
-    }
     if (event.key === 'Escape') {
       // 提示浮层或对话框开着时，Esc 只收它，面板留着
       if (tipsFor) {
@@ -1333,23 +1128,18 @@ export function MagicPanel(props: MagicPanelProps) {
         closeTips()
         return
       }
-      if (fill) {
-        event.preventDefault()
-        closeFill()
-        return
-      }
       if (confirmLoad) {
         event.preventDefault()
         closeLoad()
         return
       }
-      // 页面里没有可关的：按键交还给浏览器（例如清空搜索框）
+      // 没有关闭入口时，按键交还给浏览器（例如清空搜索框）
       if (!requestClose) return
       event.preventDefault()
       requestClose()
       return
     }
-    if (fill || confirmLoad) return
+    if (confirmLoad) return
     if (quickEditing) {
       if (event.key === 'Enter' && ctrlKey(event)) {
         event.preventDefault()
@@ -1403,7 +1193,7 @@ export function MagicPanel(props: MagicPanelProps) {
         const toggle = tipsToggleRef.current
         if (!tipsEl.contains(target) && !(toggle && toggle.contains(target))) closeTips()
       }
-      // 页面没有「关闭」：收完浮层就完
+      // 没有「关闭」入口：收完浮层就完
       if (!requestClose) return
       const panel = panelRef.current
       const detailEl = detailRef.current
@@ -1441,21 +1231,6 @@ export function MagicPanel(props: MagicPanelProps) {
   const autoTip = autoRefreshTip(autoOn, refreshedLabel, requested)
   const pathRow = pathCheck(settings, form ? form.homeData : settings ? settings.homeData : '')
   const editing = mode === 'edit' && editor !== null
-  /* 页面里的使用统计：按当前页签里的条目现算，次数取本次会话里最新的 */
-  const stats = useMemo(() => {
-    if (!embedded || tab === 'settings') return null
-    const source: PromptRow[] =
-      tab === 'mine'
-        ? mine
-          ? mine.prompts
-          : []
-        : pub
-          ? [...pub.shared.prompts, ...pub.dynamic.prompts]
-          : []
-    const rowsNow = source.map((item) => ({ ...item, ...(usage[item.id] ?? {}) }))
-    const problem = (mine ? mine.statsProblem : '') || (pub ? pub.statsProblem : '')
-    return deriveStats(rowsNow, problem, usedAt)
-  }, [embedded, tab, mine, pub, usage, usedAt])
 
   /* 表头：四个视图同一套——图标、名字、页签、当前视图的动作、关闭（X）；页签是宿主同款的分段控件 */
   const tabs = TABS
@@ -1811,24 +1586,6 @@ export function MagicPanel(props: MagicPanelProps) {
     </form>
   ) : null
 
-  /** 正文：浮层里原样一段文字；页面里把 {{变量}} 高亮出来。 */
-  const cardText = (item: PromptCard) =>
-    embedded ? (
-      <p>
-        {fillSegments(item.text).map((segment, index) =>
-          segment.kind === 'variable' ? (
-            <mark className="mpc-var" key={index}>
-              {segment.raw}
-            </mark>
-          ) : (
-            <span key={index}>{segment.value}</span>
-          ),
-        )}
-      </p>
-    ) : (
-      <p>{item.text}</p>
-    )
-
   const list =
     visible.length === 0 ? (
       <p className="mpc-empty">{items.length === 0 ? copy.empty : copy.noMatch}</p>
@@ -1838,8 +1595,6 @@ export function MagicPanel(props: MagicPanelProps) {
         const counts = countsOf(item)
         const tipsOpen = tipsFor === item.id && item.tips !== ''
         const isAdded = addedIds.has(item.id)
-        /* 页面里动态提示词的来源可以点开（只认 http/https）；其余来源仍是文字 */
-        const link = links ? (links.get(item.id) ?? '') : ''
         return (
           <article
             key={item.id}
@@ -1960,16 +1715,7 @@ export function MagicPanel(props: MagicPanelProps) {
                 ) : null}
               </span>
             </div>
-            {cardText(item)}
-            {embedded ? (
-              /* 页面里卡片多一行：id 与字数，一眼能对上文件里的条目 */
-              <p className="mpc-card-line" data-mpc-card-line="true">
-                <code className="mpc-id" title={pageCopy.page.idLabel}>
-                  {item.id}
-                </code>
-                <span>{pageCopy.page.characters(countCharacters(item.text))}</span>
-              </p>
-            ) : null}
+            <p>{item.text}</p>
             {item.editable ? (
               item.tags.length ? (
                 <div className="mpc-card-tags">
@@ -1992,17 +1738,6 @@ export function MagicPanel(props: MagicPanelProps) {
                   >
                     <LockIcon />
                   </span>
-                ) : link ? (
-                  <a
-                    className="mpc-src mpc-link"
-                    href={link}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    aria-label={pageCopy.page.openSource(item.origin)}
-                    title={pageCopy.page.openSource(item.origin)}
-                  >
-                    {item.origin}
-                  </a>
                 ) : (
                   <span className="mpc-src" title={item.originTitle}>
                     {item.origin}
@@ -2023,59 +1758,6 @@ export function MagicPanel(props: MagicPanelProps) {
         )
       })
     )
-
-  /* 页面里设置页多出来的两块：设置文件（settings.json、state.json）与数据目录里的四个文件 */
-  const fileSections =
-    embedded && settings ? (
-      <>
-        <section className="mpc-sec" data-mpc-page="settings-files">
-          <h5 className="mpc-sec-title">{pageCopy.page.savedTitle}</h5>
-          <p className="mpc-sec-sub">{pageCopy.page.savedSub}</p>
-          <ul className="mpc-box mpc-files">
-            <li className="mpc-file">
-              <div className="mpc-file-head">
-                <code className="mpc-file-name">settings.json</code>
-              </div>
-              <p className="mpc-file-desc">{settings.settingsPath}</p>
-            </li>
-            <li className="mpc-file">
-              <div className="mpc-file-head">
-                <code className="mpc-file-name">state.json</code>
-                <span className="mpc-pill" data-write="true">
-                  {pageCopy.page.stateLabel}
-                </span>
-              </div>
-              <p className="mpc-file-desc">
-                {storePath(settings.settingsRoot, 'state.json', platform)}
-              </p>
-            </li>
-          </ul>
-          <code className="mpc-json">{settingsPreview(formOf(settings))}</code>
-        </section>
-        <section className="mpc-sec" data-mpc-page="data-files">
-          <h5 className="mpc-sec-title">{pageCopy.page.storeTitle}</h5>
-          <p className="mpc-sec-sub">{pageCopy.page.storeNote}</p>
-          {settings.homeDataResolved ? (
-            <ul className="mpc-box mpc-files">
-              {[copy.files.mine, copy.files.shared, copy.files.dynamic, copy.files.quick].map(
-                (name) => (
-                  <li className="mpc-file" key={name}>
-                    <div className="mpc-file-head">
-                      <code className="mpc-file-name">{name}</code>
-                    </div>
-                    <p className="mpc-file-desc">
-                      {storePath(settings.homeDataResolved, name, platform)}
-                    </p>
-                  </li>
-                ),
-              )}
-            </ul>
-          ) : (
-            <p className="mpc-sec-sub">{pageCopy.page.storeUnavailable}</p>
-          )}
-        </section>
-      </>
-    ) : null
 
   /* 设置页：两栏，每栏按「标题 + 副标题 + 卡片」排；窄面板在 CSS 里收成一栏 */
   const settingsForm = (
@@ -2125,9 +1807,7 @@ export function MagicPanel(props: MagicPanelProps) {
         </section>
         <section className="mpc-sec">
           <h5 className="mpc-sec-title">{copy.settings.autoRefreshLabel}</h5>
-          <p className="mpc-sec-sub">
-            {embedded ? pageCopy.page.autoRefreshSub : copy.settings.autoRefreshSub}
-          </p>
+          <p className="mpc-sec-sub">{copy.settings.autoRefreshSub}</p>
           <div className="mpc-box mpc-auto">
             <div className="mpc-auto-row">
               <p className="mpc-tip" data-mpc-auto-tip="true" data-on={autoOn ? 'true' : 'false'}>
@@ -2191,7 +1871,6 @@ export function MagicPanel(props: MagicPanelProps) {
           ))}
         </ul>
       </section>
-      {fileSections}
     </form>
   )
 
@@ -2267,7 +1946,6 @@ export function MagicPanel(props: MagicPanelProps) {
       onScroll={onListScroll}
     >
       {list}
-      {stats ? <StatsSection stats={stats} /> : null}
     </div>
   )
 
@@ -2281,60 +1959,6 @@ export function MagicPanel(props: MagicPanelProps) {
       </div>
     </div>
   )
-
-  /* 变量填空对话框（只在页面里）：模态；取消不做任何动作。 */
-  const fillNamesOf = fill ? fillNames(fill.item.text) : []
-  const fillLeft = fill ? unfilledCount(fill.item.text, fill.values) : 0
-  const fillDialog = fill ? (
-    <dialog
-      ref={dialogRef}
-      className="mpc-dialog"
-      aria-labelledby="mpc-fill-title"
-      data-mpc-fill="true"
-      onCancel={(event) => {
-        event.preventDefault()
-        closeFill()
-      }}
-      onClose={closeFill}
-    >
-      <h5 className="mpc-dialog-title" id="mpc-fill-title">
-        {pageCopy.fill.title}
-      </h5>
-      <p className="mpc-dialog-sub">{pageCopy.fill.intro(fill.item.title, fillNamesOf.length)}</p>
-      <div className="mpc-fill-fields">
-        {fillNamesOf.map((name, index) => (
-          <label className="mpc-field" key={name}>
-            <span className="mpc-field-label">{pageCopy.fill.label(name)}</span>
-            <input
-              className="mpc-input"
-              type="text"
-              value={fill.values[name] ?? ''}
-              autoFocus={index === 0}
-              data-mpc-fill-field={name}
-              onChange={(event) =>
-                setFill((prev) =>
-                  prev ? { ...prev, values: { ...prev.values, [name]: event.target.value } } : prev,
-                )
-              }
-            />
-          </label>
-        ))}
-      </div>
-      <p className="mpc-field-label">{pageCopy.fill.preview}</p>
-      <div className="mpc-preview">{fillVariables(fill.item.text, fill.values)}</div>
-      <p className="mpc-fill-status" role="status" aria-live="polite">
-        {fillLeft > 0 ? pageCopy.fill.pending(fillLeft) : pageCopy.fill.done}
-      </p>
-      <div className="mpc-dialog-acts">
-        <button type="button" className="mpc-btn" onClick={closeFill}>
-          {pageCopy.fill.cancel}
-        </button>
-        <button type="button" className="mpc-btn mpc-btn-primary" onClick={confirmFill}>
-          {pageCopy.fill.confirm}
-        </button>
-      </div>
-    </dialog>
-  ) : null
 
   /* 覆盖确认对话框：shared.json 已存在时由工具给的数字填进来；取消不做任何动作。 */
   const loadDialog = confirmLoad ? (
@@ -2368,7 +1992,7 @@ export function MagicPanel(props: MagicPanelProps) {
     </dialog>
   ) : null
 
-  /* 悬浮详情：贴着卡片侧面，可滚动；底边不越过面板底边（浮层）或视口底边（页面） */
+  /* 悬浮详情：贴着卡片侧面，可滚动；底边不越过面板底边或视口底边 */
   const detailView = (() => {
     if (!detail) return null
     const placed = placeDetail(
@@ -2413,7 +2037,7 @@ export function MagicPanel(props: MagicPanelProps) {
     )
   })()
 
-  /* 四段外框：浮层与页面只差根元素的类名与角色；类名写成两个字面量，样式守卫按字面量核对 */
+  /* 外框：表头、快捷输入行、筛选行、主体、底栏 */
   const frame = (
     <>
       {head}
@@ -2421,42 +2045,24 @@ export function MagicPanel(props: MagicPanelProps) {
       {filtersRow}
       <div className="mpc-body">{body}</div>
       {foot}
-      {fillDialog}
       {loadDialog}
     </>
   )
 
   return (
     <>
-      {embedded ? (
-        <section
-          ref={panelRef}
-          className="mpc-root mpc-page"
-          role="region"
-          aria-label={copy.panelLabel}
-          data-mpc-panel="true"
-          data-open="1"
-          data-embedded="true"
-          data-tab={tab}
-          data-mode={quickEditing ? 'quick-edit' : mode}
-        >
-          {frame}
-        </section>
-      ) : (
-        <section
-          ref={panelRef}
-          className="mpc-root mpc-pop"
-          role="dialog"
-          aria-label={copy.panelLabel}
-          data-mpc-panel="true"
-          data-open="1"
-          data-embedded="false"
-          data-tab={tab}
-          data-mode={quickEditing ? 'quick-edit' : mode}
-        >
-          {frame}
-        </section>
-      )}
+      <section
+        ref={panelRef}
+        className="mpc-root mpc-pop"
+        role="dialog"
+        aria-label={copy.panelLabel}
+        data-mpc-panel="true"
+        data-open="1"
+        data-tab={tab}
+        data-mode={quickEditing ? 'quick-edit' : mode}
+      >
+        {frame}
+      </section>
       {detailView}
     </>
   )
@@ -2507,7 +2113,6 @@ export function PromptPanel(props: PromptPanelProps) {
         const trigger = triggerRef.current
         return Boolean(trigger && trigger.contains(target)) || insideComposer(trigger, target)
       },
-      embedded: false,
     }),
     [sessionId, hostRef, triggerRef, guardRef, onClose, onRequestClose, canSend],
   )

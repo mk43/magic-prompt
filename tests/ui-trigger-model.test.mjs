@@ -1961,27 +1961,36 @@ test('文案：逐字快照（#W38 实测口径），改文案只改 trigger-cop
 
 每次到点请按下面步骤执行：
 
-1. 调用 magic_hprompt__agent__read_hrefresh_hcontext 读取设置。
+1. 调用 magic_prompt_read_refresh_context 读取设置。
    - 记下返回里的 homeDataResolved，它是数据目录解析后的绝对路径。后面各步提到的「数据目录」都指这个值，不要写死路径。
    - 如果 homeDataCheck.status 既不是 ok 也不是 missing，说明数据目录不可用：用一句话告诉我它的 message，然后结束，不做后面的步骤。
-   - 如果 autoRefresh 为 false：调用 magic_hprompt__agent__write_hdynamic，prompts 传空数组，message 写「自动刷新已关闭，跳过」，ok 省略，然后结束，不做后面的步骤。
+   - 如果 autoRefresh 为 false：调用 magic_prompt_write_dynamic，省略 prompts（不要传 prompts），ok 传 true，message 写「自动刷新已关闭，跳过」，然后结束，不做后面的步骤。
 2. 全网检索最近一年内新发布的、可直接复制使用的提示词，时间以运行当天往前推 12 个月为界：优先搜 Simon Willison、Ethan Mollick、Karpathy、Matt Pocock、Lauren Tan（土豆姐）的博客、X 帖和 GitHub，再搜知乎、掘金上最近一年的提示词分享。
+   按你实际可用的能力选一种检索方式，优先级从高到低：
+   - A 搜索工具：宿主提供网络搜索工具时，直接用它检索。
+   - B 浏览器：没有搜索工具但能用浏览器（browser use）操作网页时，用浏览器打开相关站点和页面，从页面内容里收集。
+   - C 抓取固定入口：两者都没有但能抓取网址时，逐个抓取这些固定入口的公开页面查看：https://simonwillison.net/ 、https://www.oneusefulthing.org/ 、https://github.com/search?q=prompts&type=repositories 、https://www.zhihu.com/search?type=content&q=提示词 、https://juejin.cn/search?query=提示词 。
+   - D 没有可用的联网方式（没有以上任何一种工具），按检索失败处理，不要编造任何条目。
+   - A、B、C 尝试后全部访问失败，同样按检索失败处理。
    - 只收「键入后就能直接使用」的提示词，不要观点文、教程和新闻。
    - 每条提示词必须有：可访问的原文链接、作者、发布日期；发布日期核实不到的不收，早于最近一年的也不收。
    - 正文用中文；原文是英文的翻译成中文，代码和专有名词保留原文。
    - 同一主题只收一条；已在数据目录下 shared.json 里出现过的不再收。
-3. 把结果交给 magic_hprompt__agent__write_hdynamic 写入：
+3. 把结果交给 magic_prompt_write_dynamic 写入：
    - 先把检索结果存成一个 JSON 文件（每条一个对象，字段同下），再照它填写工具参数；这个文件是下一步比对的基准。
-   - 每条填 title、text、tags、source、url、fetchedAt；tips 可选，写一句使用方法。
+   - 每条填 title、text、tags、source、url、fetchedAt；tips 可选，写一句使用方法；title、text、source 必填。
    - title 不超过 200 字符；text 不超过 8 KiB。
    - source 写作者名加平台，例如「Simon Willison 博客」；fetchedAt 用 ISO 8601 时间。
-   - 检索失败或一条都没收到时，prompts 传空数组，ok 省略，message 写明原因。
-4. 核对写入结果：用脚本读取数据目录下的 dynamic.json，把 prompts 里的 title、text、tags、source、url 与第 3 步的 JSON 文件逐字段比对。
-   - 正文是手抄进工具参数的，可能抄错；只要有一处不一致，就更正后重新整体写入，再比对一次，直到完全一致。
-   - 再调用 magic_hprompt__agent__read_hrefresh_hcontext，确认 refreshedAt 是刚才的时间、lastResult.ok 为 true。
-5. 结束后用一句话告诉我：这次写进了几条，来源分别是什么；如果有来源访问不了，也一并说明。
+   - 检索成功但一条合格的新提示词都没有时，prompts 传空数组，message 写「本次没有新的合格提示词」，ok 不要传。
+   - 检索失败时，省略 prompts（不要传 prompts），ok 传 false，message 写明失败原因和尝试过的方案。这时 dynamic.json 原有内容保持不变。
+4. 核对写入结果：
+   - 检索成功时，用脚本读取数据目录下的 dynamic.json，把 prompts 里的 title、text、tags、source、url 与第 3 步的 JSON 文件逐字段比对。
+     - 正文是手抄进工具参数的，可能抄错；只要有一处不一致，就更正后重新整体写入，再比对一次，直到完全一致。
+   - 检索失败时跳过比对。
+   - 再调用 magic_prompt_read_refresh_context，确认 refreshedAt 与 lastResult：成功时 refreshedAt 是刚才的时间、lastResult.ok 为 true；失败时 lastResult.ok 为 false、lastResult.message 是刚才写的原因。
+5. 结束后用一句话告诉我：这次用的是哪种检索方式（A 搜索工具 / B 浏览器 / C 抓取固定入口 / D 没有可用的联网方式）；写进了几条，来源分别是什么；如果有来源访问不了，也一并说明。
 
-不要修改数据目录下的 shared.json 和 prompts.json。`,
+不要修改数据目录下的 shared.json、prompts.json 和 quick.json。`,
       remove: `请帮我删除名为「刷新 magic-prompt 动态提示词」的定时任务。
 
 任务名：刷新 magic-prompt 动态提示词
@@ -2306,12 +2315,12 @@ test('自动刷新联动：scheduleQuery 打开给建任务指令、关闭给删
   assert.ok(off.includes(copy.schedule.taskName), '删任务指令点名同一个任务名')
 
   // 建任务指令：到点先读设置，关掉了就跳过并写明原因。
-  assert.ok(on.includes('magic_hprompt__agent__read_hrefresh_hcontext'), '先读设置')
+  assert.ok(on.includes('magic_prompt_read_refresh_context'), '先读设置')
   assert.ok(on.includes('autoRefresh 为 false'), '有跳过条件')
   assert.ok(on.includes('自动刷新已关闭，跳过'), '跳过时写明原因')
-  assert.ok(on.includes('magic_hprompt__agent__write_hdynamic'), '写入动态提示词')
+  assert.ok(on.includes('magic_prompt_write_dynamic'), '写入动态提示词')
   // 不改用户自己的两个文件。
-  assert.ok(on.includes('不要修改数据目录下的 shared.json 和 prompts.json。'))
+  assert.ok(on.includes('不要修改数据目录下的 shared.json、prompts.json 和 quick.json。'))
   // 指令里不写数据目录的路径：目录由用户在设置里配置，Bot 运行时从 read_hrefresh_hcontext 取。
   assert.ok(on.includes('homeDataResolved'), '建任务指令让 Bot 记下 homeDataResolved')
   assert.ok(
@@ -2320,13 +2329,25 @@ test('自动刷新联动：scheduleQuery 打开给建任务指令、关闭给删
   )
   assert.ok(!on.includes('~/'), '建任务指令不出现 ~/')
   assert.ok(!on.includes('.magic-prompt'), '建任务指令不出现默认目录名')
-  assert.ok(!on.includes('/') && !on.includes('\\'), '建任务指令不出现任何路径')
-  assert.ok(!/[A-Za-z]:[\\/]/.test(on), '建任务指令不出现盘符路径')
+  // 检索入口 URL 与方案分隔符（A / B / C / D）除外，不出现任何路径。
+  const noPaths = on
+    .replace(/https?:\/\/\S+/g, '')
+    .replace('A 搜索工具 / B 浏览器 / C 抓取固定入口 / D 没有可用的联网方式', '')
+  assert.ok(!noPaths.includes('/') && !noPaths.includes('\\'), '建任务指令不出现任何路径')
+  assert.ok(!/[A-Za-z]:[\\/]/.test(noPaths), '建任务指令不出现盘符路径')
   // 检索的时间范围是滚动的最近一年，不写死年份（0.2.9）。
   assert.ok(!on.includes('2026'), '建任务指令不出现 2026')
   assert.ok(on.includes('最近一年内新发布的'), '建任务指令按最近一年检索')
   assert.ok(on.includes('早于最近一年的也不收'), '早于最近一年的不收')
-  assert.ok(!off.includes('write_hdynamic'), '删任务指令不碰数据')
+  assert.ok(!off.includes('magic_prompt_write_dynamic'), '删任务指令不碰数据')
+  // 检索给多种方案，取不到数按失败处理；写入区分无新条目与检索失败。
+  assert.ok(on.includes('A 搜索工具'), '给出搜索工具方案')
+  assert.ok(on.includes('B 浏览器'), '给出浏览器方案')
+  assert.ok(on.includes('C 抓取固定入口'), '给出抓取固定入口方案')
+  assert.ok(on.includes('D 没有可用的联网方式'), '给出无联网方案')
+  assert.ok(on.includes('不要编造任何条目'), '取不到数不编造')
+  assert.ok(on.includes('本次没有新的合格提示词'), '成功但无新条目')
+  assert.ok(on.includes('ok 传 false'), '检索失败传 false')
 
   // 删任务指令：要求回报结果与失败原因。
   assert.ok(off.includes('删掉了几个'))

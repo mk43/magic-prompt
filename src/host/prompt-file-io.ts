@@ -1,32 +1,21 @@
-import { Buffer } from 'node:buffer'
-import { lstat, rename, unlink } from 'node:fs/promises'
+import { lstat } from 'node:fs/promises'
 import { currentPlatform, pathOf } from './environment.ts'
-import { parseLegacyMarkdown } from './legacy-markdown.ts'
 import { errorCode, messages } from './messages.ts'
 import type { NormalizedPrompt } from './prompts-file.ts'
-import {
-  MAX_PROMPTS_BYTES,
-  normalizePrompt,
-  parsePromptsJson,
-  serializePrompts,
-} from './prompts-file.ts'
-import { enqueueWrite, FileWriteError, readTextFile, writeTextFile } from './text-file.ts'
+import { MAX_PROMPTS_BYTES, parsePromptsJson } from './prompts-file.ts'
+import { readTextFile } from './text-file.ts'
 
 /** 读取一个提示词文件的结果。 */
 export interface PromptFileRead {
-  /** 实际读到内容的文件路径：正常是 JSON 文件，旧文件没能迁移时是旧文件。 */
+  /** 实际读到内容的文件路径。 */
   path: string
   prompts: NormalizedPrompt[]
   /** 读不到或格式错时的说明；正常为空串。 */
   problem: string
-  /** 两个文件都不存在；写操作把它当作空文件，可以直接写第一条。 */
+  /** 文件不存在；写操作把它当作空文件，可以直接写第一条。 */
   missing: boolean
   /** 内容可用（可以是 0 条）；为 false 时写操作拒绝，不覆盖已有内容。 */
   readable: boolean
-  /** 旧文件还在、这次没能迁移成 JSON；写操作据此拒绝并说明原因。没有旧文件时为 undefined。 */
-  legacy?: { path: string; reason: string }
-  /** 这次读取把旧文件迁移成了 JSON，旧文件改名为这个备份名；没有迁移时为空串。 */
-  migrated: string
 }
 
 /** 条数一致，且每一条的标题、标签、正文、提示都一致。 */
@@ -103,7 +92,6 @@ export async function readPromptFile(
     problem: '',
     missing: false,
     readable: false,
-    migrated: '',
   }
   const file = await readTextFile(path, MAX_PROMPTS_BYTES, signal)
   switch (file.status) {
@@ -127,159 +115,4 @@ export async function readPromptFile(
   const parsed = parsePromptsJson(file.text, fileName)
   if (!parsed.ok) return { ...base, problem: parsed.problem }
   return { ...base, prompts: parsed.prompts, readable: true }
-}
-
-/**
- * 把旧版 Markdown 文件迁移成 JSON：解析旧文件、逐条校验、写出 JSON、回读逐条比对，
- * 都通过后才把旧文件改名为同目录的备份（旧文件不删）。
- * 任何一步失败都把目录恢复成只有旧文件，并返回旧文件的内容与失败原因。
- */
-async function migrate(
-  fileName: string,
-  legacyName: string,
-  path: string,
-  legacyPath: string,
-  legacyText: string,
-  signal: AbortSignal,
-): Promise<PromptFileRead> {
-  const platformPath = pathOf(currentPlatform())
-  const directory = platformPath.dirname(path)
-  const parsed = parseLegacyMarkdown(legacyText, legacyName)
-  if (!parsed.ok) {
-    return {
-      path: legacyPath,
-      prompts: [],
-      problem: parsed.problem,
-      missing: false,
-      readable: false,
-      migrated: '',
-    }
-  }
-  const fallback = (reason: string): PromptFileRead => ({
-    path: legacyPath,
-    prompts: parsed.prompts,
-    problem: '',
-    missing: false,
-    readable: true,
-    legacy: { path: legacyPath, reason },
-    migrated: '',
-  })
-  /** 删掉刚写出的 JSON；删不掉时如实说明目录里同时留着新旧两个文件。 */
-  const rollback = async (reason: string): Promise<PromptFileRead> => {
-    try {
-      await unlink(path)
-    } catch (error) {
-      if (errorCode(error) !== 'ENOENT')
-        return fallback(messages.legacyRollbackFailed(fileName, errorCode(error)))
-    }
-    return fallback(reason)
-  }
-
-  const prompts: NormalizedPrompt[] = []
-  for (const [index, item] of parsed.prompts.entries()) {
-    const checked = normalizePrompt(item)
-    if (!checked.ok)
-      return fallback(messages.filePromptInvalid(legacyName, index + 1, checked.message))
-    prompts.push(checked.value)
-  }
-  const text = serializePrompts(prompts)
-  const bytes = Buffer.byteLength(text, 'utf8')
-  if (bytes > MAX_PROMPTS_BYTES)
-    return fallback(messages.fileTooLargeAfterWrite(fileName, bytes, MAX_PROMPTS_BYTES))
-  try {
-    await writeTextFile(directory, fileName, text)
-  } catch (error) {
-    return fallback(
-      messages.fileWriteFailed(
-        fileName,
-        error instanceof FileWriteError ? error.code : errorCode(error),
-      ),
-    )
-  }
-  const written = await readPromptFile(fileName, path, signal)
-  if (!written.readable || !samePrompts(written.prompts, prompts))
-    return rollback(messages.legacyVerifyFailed(fileName))
-  let backup: string
-  try {
-    backup = await freeBackupName(directory, legacyName, Date.now())
-    await rename(legacyPath, platformPath.join(directory, backup))
-  } catch (error) {
-    return rollback(
-      error instanceof BackupNameError && error.busy
-        ? messages.legacyBackupBusy(legacyName)
-        : messages.legacyRenameFailed(legacyName, errorCode(error)),
-    )
-  }
-  return {
-    path,
-    prompts: written.prompts,
-    problem: '',
-    missing: false,
-    readable: true,
-    migrated: backup,
-  }
-}
-
-/**
- * 读取一个提示词文件，必要时把旧版 Markdown 文件迁移成 JSON；调用方必须已经持有这个路径的写入队列。
- * JSON 在（哪怕格式错）就只用 JSON，旧文件留着不动；两个文件都不在时 missing。
- * JSON 不在而旧文件在时先迁移，迁移失败时返回旧文件的内容，legacy 写明原因。
- */
-export async function loadPromptFile(
-  fileName: string,
-  legacyName: string,
-  path: string,
-  signal: AbortSignal,
-): Promise<PromptFileRead> {
-  const current = await readPromptFile(fileName, path, signal)
-  if (!current.missing) return current
-  const platformPath = pathOf(currentPlatform())
-  const legacyPath = platformPath.join(platformPath.dirname(path), legacyName)
-  const legacy = await readTextFile(legacyPath, MAX_PROMPTS_BYTES, signal)
-  switch (legacy.status) {
-    case 'missing':
-      return current
-    case 'ok':
-      break
-    case 'denied':
-      return { ...current, path: legacyPath, problem: messages.fileDenied(legacyName) }
-    case 'not-file':
-      return { ...current, path: legacyPath, problem: messages.fileNotFile(legacyName) }
-    case 'not-utf8':
-      return { ...current, path: legacyPath, problem: messages.fileNotUtf8(legacyName) }
-    case 'too-large':
-      return {
-        ...current,
-        path: legacyPath,
-        problem: messages.fileTooLarge(legacyName, MAX_PROMPTS_BYTES),
-      }
-    default:
-      return {
-        ...current,
-        path: legacyPath,
-        problem: messages.fileUnreadable(legacyName, legacy.code),
-      }
-  }
-  return migrate(fileName, legacyName, path, legacyPath, legacy.text, signal)
-}
-
-/**
- * 读取一个提示词文件，旧版 Markdown 文件还在时顺手迁移成 JSON。
- * 没有旧文件时完全只读；有旧文件时进按路径串行化的队列，在队列里重读一次再迁移，避免和别的写入交错。
- */
-export async function readPromptsFile(
-  fileName: string,
-  legacyName: string,
-  path: string,
-  signal: AbortSignal,
-): Promise<PromptFileRead> {
-  const current = await readPromptFile(fileName, path, signal)
-  if (!current.missing) return current
-  const platformPath = pathOf(currentPlatform())
-  try {
-    await lstat(platformPath.join(platformPath.dirname(path), legacyName))
-  } catch (error) {
-    if (errorCode(error) === 'ENOENT') return current
-  }
-  return enqueueWrite(path, () => loadPromptFile(fileName, legacyName, path, signal))
 }

@@ -1,4 +1,4 @@
-// magic-prompt 1.0.1：由 scripts/build.mjs 生成，请勿手改。
+// magic-prompt 1.1.0：由 scripts/build.mjs 生成，请勿手改。
 
 // src/shared/agent.ts
 var InvalidInputError = class extends Error {
@@ -144,13 +144,6 @@ var messages = {
   fileUnknownKey: (name, key) => `${name} 里有不认识的字段 ${key}。`,
   filePromptInvalid: (name, position, reason) => reason ? `${name} 第 ${position} 条提示词不合规：${reason}` : `${name} 第 ${position} 条提示词字段不合法。`,
   filePromptUnknownKey: (name, position, key) => `${name} 第 ${position} 条提示词里有不认识的字段 ${key}。`,
-  legacyVerifyFailed: (name) => `回读的 ${name} 与刚写出的内容不一致。`,
-  legacyRollbackFailed: (name, code) => `没能删除刚写入的 ${name}（${code || "未知错误"}），目录里同时留着新旧两个文件。`,
-  legacyRenameFailed: (legacy, code) => `没能把 ${legacy} 改名为备份（${code || "未知错误"}）。`,
-  legacyBackupBusy: (legacy) => `连续 60 个备份文件名都被占用，没法给 ${legacy} 起备份名。`,
-  legacyNotMigrated: (legacy, name, reason) => `${legacy} 还没迁移成 ${name}（${reason}），这次没有写入任何内容。`,
-  fileNoHeading: (name) => `${name} 里没有以 "## " 开头的小节标题。`,
-  fileEmptyTitle: (name, line) => `${name} 第 ${line} 行的小节标题为空。`,
   fileWriteFailed: (name, code) => `${name} 写入失败（${code || "未知错误"}），已有内容保持不变。`,
   fileTooLargeAfterWrite: (name, bytes, limit) => `写入后 ${name} 会有 ${bytes} 字节，超过 ${limit} 字节上限。`,
   /** reason 自带文件名与句号（例如「shared.json 不是合法 JSON。」），这里只补上「没有改动」。 */
@@ -588,97 +581,10 @@ function promptId(zone, title, text2) {
 }
 
 // src/host/prompts-store.ts
-import { Buffer as Buffer4 } from "node:buffer";
-
-// src/host/prompt-file-io.ts
 import { Buffer as Buffer3 } from "node:buffer";
-import { lstat, rename as rename2, unlink } from "node:fs/promises";
-
-// src/host/legacy-markdown.ts
-var HEADING = /^##[ \t]+(\S.*?)[ \t]*$/;
-var EMPTY_HEADING = /^##[ \t]*$/;
-var TAG_LINE = /^(?:标签|tags)[ \t]*[:：][ \t]*(.*)$/i;
-var TIPS_LINE = /^tips[:：](.*)$/i;
-var TERMINATOR = /\r\n|\n|\r/g;
-function splitLines(source) {
-  const lines = [];
-  let start = 0;
-  for (const match of source.matchAll(TERMINATOR)) {
-    lines.push(source.slice(start, match.index));
-    start = match.index + match[0].length;
-  }
-  lines.push(source.slice(start));
-  return lines;
-}
-function splitTags(value) {
-  const tags2 = [];
-  for (const part of value.split(/[,，]/)) {
-    const tag = part.trim();
-    if (tag && !tags2.includes(tag)) tags2.push(tag);
-  }
-  return tags2;
-}
-function trimBlankLines(lines) {
-  let start = 0;
-  let end = lines.length;
-  while (start < end && lines[start].trim() === "") start += 1;
-  while (end > start && lines[end - 1].trim() === "") end -= 1;
-  return lines.slice(start, end);
-}
-function parseLegacyMarkdown(source, fileName) {
-  const prompts = [];
-  let title = "";
-  let body = [];
-  let tips = [];
-  let inTips = false;
-  let tags2 = [];
-  let open2 = false;
-  let firstLineSeen = false;
-  const flush = () => {
-    if (!open2) return;
-    prompts.push({
-      title,
-      text: trimBlankLines(body).join("\n"),
-      tips: trimBlankLines(tips).join("\n").trim(),
-      tags: tags2
-    });
-    open2 = false;
-  };
-  for (const [index, line] of splitLines(source).entries()) {
-    if (EMPTY_HEADING.test(line))
-      return { ok: false, problem: messages.fileEmptyTitle(fileName, index + 1) };
-    const heading = HEADING.exec(line);
-    if (heading) {
-      flush();
-      title = heading[1].trim();
-      body = [];
-      tips = [];
-      inTips = false;
-      tags2 = [];
-      open2 = true;
-      firstLineSeen = false;
-      continue;
-    }
-    if (!open2) continue;
-    if (!firstLineSeen && line.trim() !== "") {
-      firstLineSeen = true;
-      const tagged = TAG_LINE.exec(line);
-      if (tagged) {
-        tags2 = splitTags(tagged[1]);
-        continue;
-      }
-    }
-    const marker = inTips ? null : TIPS_LINE.exec(line);
-    if (marker) inTips = true;
-    if (inTips) tips.push(marker ? marker[1] : line);
-    else body.push(line);
-  }
-  flush();
-  if (prompts.length === 0) return { ok: false, problem: messages.fileNoHeading(fileName) };
-  return { ok: true, prompts };
-}
 
 // src/host/prompt-file-io.ts
+import { lstat } from "node:fs/promises";
 function samePrompts(left, right) {
   return left.length === right.length && left.every((item, index) => {
     const other = right[index];
@@ -719,8 +625,7 @@ async function readPromptFile(fileName, path, signal) {
     prompts: [],
     problem: "",
     missing: false,
-    readable: false,
-    migrated: ""
+    readable: false
   };
   const file = await readTextFile(path, MAX_PROMPTS_BYTES, signal);
   switch (file.status) {
@@ -744,127 +649,9 @@ async function readPromptFile(fileName, path, signal) {
   if (!parsed.ok) return { ...base, problem: parsed.problem };
   return { ...base, prompts: parsed.prompts, readable: true };
 }
-async function migrate(fileName, legacyName, path, legacyPath, legacyText, signal) {
-  const platformPath = pathOf(currentPlatform());
-  const directory = platformPath.dirname(path);
-  const parsed = parseLegacyMarkdown(legacyText, legacyName);
-  if (!parsed.ok) {
-    return {
-      path: legacyPath,
-      prompts: [],
-      problem: parsed.problem,
-      missing: false,
-      readable: false,
-      migrated: ""
-    };
-  }
-  const fallback = (reason) => ({
-    path: legacyPath,
-    prompts: parsed.prompts,
-    problem: "",
-    missing: false,
-    readable: true,
-    legacy: { path: legacyPath, reason },
-    migrated: ""
-  });
-  const rollback = async (reason) => {
-    try {
-      await unlink(path);
-    } catch (error) {
-      if (errorCode(error) !== "ENOENT")
-        return fallback(messages.legacyRollbackFailed(fileName, errorCode(error)));
-    }
-    return fallback(reason);
-  };
-  const prompts = [];
-  for (const [index, item] of parsed.prompts.entries()) {
-    const checked = normalizePrompt(item);
-    if (!checked.ok)
-      return fallback(messages.filePromptInvalid(legacyName, index + 1, checked.message));
-    prompts.push(checked.value);
-  }
-  const text2 = serializePrompts(prompts);
-  const bytes = Buffer3.byteLength(text2, "utf8");
-  if (bytes > MAX_PROMPTS_BYTES)
-    return fallback(messages.fileTooLargeAfterWrite(fileName, bytes, MAX_PROMPTS_BYTES));
-  try {
-    await writeTextFile(directory, fileName, text2);
-  } catch (error) {
-    return fallback(
-      messages.fileWriteFailed(
-        fileName,
-        error instanceof FileWriteError ? error.code : errorCode(error)
-      )
-    );
-  }
-  const written = await readPromptFile(fileName, path, signal);
-  if (!written.readable || !samePrompts(written.prompts, prompts))
-    return rollback(messages.legacyVerifyFailed(fileName));
-  let backup;
-  try {
-    backup = await freeBackupName(directory, legacyName, Date.now());
-    await rename2(legacyPath, platformPath.join(directory, backup));
-  } catch (error) {
-    return rollback(
-      error instanceof BackupNameError && error.busy ? messages.legacyBackupBusy(legacyName) : messages.legacyRenameFailed(legacyName, errorCode(error))
-    );
-  }
-  return {
-    path,
-    prompts: written.prompts,
-    problem: "",
-    missing: false,
-    readable: true,
-    migrated: backup
-  };
-}
-async function loadPromptFile(fileName, legacyName, path, signal) {
-  const current = await readPromptFile(fileName, path, signal);
-  if (!current.missing) return current;
-  const platformPath = pathOf(currentPlatform());
-  const legacyPath = platformPath.join(platformPath.dirname(path), legacyName);
-  const legacy = await readTextFile(legacyPath, MAX_PROMPTS_BYTES, signal);
-  switch (legacy.status) {
-    case "missing":
-      return current;
-    case "ok":
-      break;
-    case "denied":
-      return { ...current, path: legacyPath, problem: messages.fileDenied(legacyName) };
-    case "not-file":
-      return { ...current, path: legacyPath, problem: messages.fileNotFile(legacyName) };
-    case "not-utf8":
-      return { ...current, path: legacyPath, problem: messages.fileNotUtf8(legacyName) };
-    case "too-large":
-      return {
-        ...current,
-        path: legacyPath,
-        problem: messages.fileTooLarge(legacyName, MAX_PROMPTS_BYTES)
-      };
-    default:
-      return {
-        ...current,
-        path: legacyPath,
-        problem: messages.fileUnreadable(legacyName, legacy.code)
-      };
-  }
-  return migrate(fileName, legacyName, path, legacyPath, legacy.text, signal);
-}
-async function readPromptsFile(fileName, legacyName, path, signal) {
-  const current = await readPromptFile(fileName, path, signal);
-  if (!current.missing) return current;
-  const platformPath = pathOf(currentPlatform());
-  try {
-    await lstat(platformPath.join(platformPath.dirname(path), legacyName));
-  } catch (error) {
-    if (errorCode(error) === "ENOENT") return current;
-  }
-  return enqueueWrite(path, () => loadPromptFile(fileName, legacyName, path, signal));
-}
 
 // src/host/prompts-store.ts
 var PROMPTS_FILE = "prompts.json";
-var LEGACY_PROMPTS_FILE = "prompts.md";
 var PromptsStoreFailure = class extends Error {
   failure;
   constructor(failure) {
@@ -876,24 +663,15 @@ var PromptsStoreFailure = class extends Error {
 function createPromptsStore(path) {
   const directory = pathOf(currentPlatform()).dirname(path);
   async function load(signal) {
-    const current = await loadPromptFile(PROMPTS_FILE, LEGACY_PROMPTS_FILE, path, signal);
+    const current = await readPromptFile(PROMPTS_FILE, path, signal);
     if (current.missing) return [];
-    if (current.legacy)
-      throw new PromptsStoreFailure({
-        kind: "broken",
-        message: messages.legacyNotMigrated(
-          LEGACY_PROMPTS_FILE,
-          PROMPTS_FILE,
-          current.legacy.reason
-        )
-      });
     if (!current.readable)
       throw new PromptsStoreFailure({ kind: "broken", message: current.problem });
     return current.prompts;
   }
   async function commit(prompts) {
     const source = serializePrompts(prompts);
-    const bytes = Buffer4.byteLength(source, "utf8");
+    const bytes = Buffer3.byteLength(source, "utf8");
     if (bytes > MAX_PROMPTS_BYTES) {
       throw new PromptsStoreFailure({
         kind: "too-large",
@@ -926,7 +704,7 @@ function createPromptsStore(path) {
   }
   return {
     path,
-    read: (signal) => readPromptsFile(PROMPTS_FILE, LEGACY_PROMPTS_FILE, path, signal),
+    read: (signal) => readPromptFile(PROMPTS_FILE, path, signal),
     create(prompt, signal) {
       return enqueueWrite(path, async () => {
         const current = await load(signal);
@@ -2183,8 +1961,8 @@ async function writeQuickFile(path, quick) {
 }
 
 // src/host/shared-store.ts
-import { Buffer as Buffer5 } from "node:buffer";
-import { rename as rename3, unlink as unlink2 } from "node:fs/promises";
+import { Buffer as Buffer4 } from "node:buffer";
+import { rename as rename2, unlink } from "node:fs/promises";
 
 // src/host/shared-default.ts
 var DEFAULT_SHARED_PROMPTS = [
@@ -2924,7 +2702,6 @@ Style: [Insert chosen style references]. Mood: [Insert 3-4 mood keywords].`,
 
 // src/host/shared-store.ts
 var SHARED_FILE = "shared.json";
-var LEGACY_SHARED_FILE = "shared.md";
 var SharedStoreFailure = class extends Error {
   failure;
   constructor(failure) {
@@ -2941,7 +2718,7 @@ function createSharedStore(path, now, hooks = {}) {
   function defaults() {
     if (cached) return cached;
     const text2 = serializePrompts(DEFAULT_SHARED_PROMPTS);
-    const bytes = Buffer5.byteLength(text2, "utf8");
+    const bytes = Buffer4.byteLength(text2, "utf8");
     cached = bytes > MAX_PROMPTS_BYTES ? { message: messages.fileTooLargeAfterWrite(SHARED_FILE, bytes, MAX_PROMPTS_BYTES) } : { text: text2, prompts: DEFAULT_SHARED_PROMPTS };
     return cached;
   }
@@ -2978,7 +2755,7 @@ function createSharedStore(path, now, hooks = {}) {
   }
   async function discard(cause) {
     try {
-      await unlink2(path);
+      await unlink(path);
     } catch (error) {
       const code = errorCode(error);
       if (code !== "ENOENT") {
@@ -2992,7 +2769,7 @@ function createSharedStore(path, now, hooks = {}) {
   }
   async function restore(backup, cause) {
     try {
-      await rename3(platformPath.join(directory, backup), path);
+      await rename2(platformPath.join(directory, backup), path);
     } catch (error) {
       throw new SharedStoreFailure({
         kind: "write-failed",
@@ -3010,16 +2787,7 @@ function createSharedStore(path, now, hooks = {}) {
       }
       const total = fallback.prompts.length;
       return enqueueWrite(path, async () => {
-        const current = await loadPromptFile(SHARED_FILE, LEGACY_SHARED_FILE, path, signal);
-        if (current.legacy)
-          throw new SharedStoreFailure({
-            kind: "broken",
-            message: messages.legacyNotMigrated(
-              LEGACY_SHARED_FILE,
-              SHARED_FILE,
-              current.legacy.reason
-            )
-          });
+        const current = await readPromptFile(SHARED_FILE, path, signal);
         if (current.missing) {
           await writeDefault(fallback.text);
           try {
@@ -3039,7 +2807,7 @@ function createSharedStore(path, now, hooks = {}) {
         if (!confirm) return { status: "confirm", path, existing, total, backup: "" };
         const backup = await freeBackup();
         try {
-          await rename3(path, platformPath.join(directory, backup));
+          await rename2(path, platformPath.join(directory, backup));
         } catch (error) {
           throw writeFailure(error);
         }
@@ -3151,9 +2919,8 @@ function createPromptsService(environment, hooks = {}) {
             problem: snapshot.problem || messages.homeDataNotAbsolute,
             statsProblem: stats.problem
           };
-        const file = await readPromptsFile(
+        const file = await readPromptFile(
           PROMPTS_FILE,
-          LEGACY_PROMPTS_FILE,
           path.join(snapshot.homeDataResolved, PROMPTS_FILE),
           options.signal
         );
@@ -3233,7 +3000,7 @@ function createPromptsService(environment, hooks = {}) {
         const sharedPath = path.join(snapshot.homeDataResolved, SHARED_FILE);
         const dynamicPath = path.join(snapshot.homeDataResolved, DYNAMIC_FILE);
         const [shared, dynamic] = await Promise.all([
-          readPromptsFile(SHARED_FILE, LEGACY_SHARED_FILE, sharedPath, options.signal),
+          readPromptFile(SHARED_FILE, sharedPath, options.signal),
           readDynamicFile(dynamicPath, options.signal)
         ]);
         return {

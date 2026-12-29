@@ -10,7 +10,6 @@ import { existsSync } from 'node:fs'
 import { Agent, createServer, request as httpRequest } from 'node:http'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
-import { assertSupportedJsonSchema } from '@deepseek-ai/dsh-tools'
 import agentSchemas from '../src/host/agent-schemas.json' with { type: 'json' }
 import { apply, createPanelHandler, inject } from '../src/host/index.ts'
 import { InvalidInputError, PromptInvalidError } from '../src/shared/agent.ts'
@@ -25,6 +24,69 @@ const AGENT_TOOLS = [
   'magic_prompt_write_dynamic',
   'magic_prompt_append_prompt',
 ]
+
+/**
+ * 宿主注册工具时会校验 JSON Schema 子集：这份定义必须只用宿主支持的形状。
+ * 这里不走宿主导出的包，只看本插件两份描述实际用到的那几个关键字。
+ */
+function assertSupportedJsonSchema(schema) {
+  const allowed = new Set([
+    'type',
+    'description',
+    'properties',
+    'required',
+    'additionalProperties',
+    'items',
+    'enum',
+  ])
+  const types = new Set(['object', 'array', 'string', 'boolean', 'integer', 'number'])
+  const walk = (node, where) => {
+    assert.ok(node && typeof node === 'object' && !Array.isArray(node), `${where} 必须是 schema 对象`)
+    for (const key of Object.keys(node)) {
+      assert.ok(allowed.has(key), `${where} 用了宿主不支持的 schema 关键字 ${key}`)
+    }
+    if (node.type !== undefined) {
+      assert.ok(types.has(node.type), `${where} 的 type 不在宿主支持的类型里：${node.type}`)
+    }
+    if (node.description !== undefined) {
+      assert.equal(typeof node.description, 'string', `${where} 的 description 必须是字符串`)
+    }
+    if (node.properties !== undefined) {
+      assert.equal(node.type, 'object', `${where} 只有 object 才能写 properties`)
+      for (const [key, child] of Object.entries(node.properties)) {
+        walk(child, `${where}.${key}`)
+      }
+    }
+    if (node.required !== undefined) {
+      assert.equal(node.type, 'object', `${where} 只有 object 才能写 required`)
+      assert.ok(Array.isArray(node.required), `${where} 的 required 必须是数组`)
+      for (const key of node.required) {
+        assert.ok(
+          node.properties && Object.hasOwn(node.properties, key),
+          `${where} 的 required 列了未声明的字段 ${key}`,
+        )
+      }
+    }
+    if (node.additionalProperties !== undefined) {
+      assert.equal(node.type, 'object', `${where} 只有 object 才能写 additionalProperties`)
+      assert.equal(typeof node.additionalProperties, 'boolean', `${where} 的 additionalProperties 必须是布尔值`)
+    }
+    if (node.items !== undefined) {
+      assert.equal(node.type, 'array', `${where} 只有 array 才能写 items`)
+      walk(node.items, `${where}[]`)
+    }
+    if (node.enum !== undefined) {
+      assert.ok(Array.isArray(node.enum) && node.enum.length > 0, `${where} 的 enum 必须是非空数组`)
+      for (const value of node.enum) {
+        assert.ok(
+          ['string', 'number', 'boolean'].includes(typeof value) || value === null,
+          `${where} 的 enum 只放标量`,
+        )
+      }
+    }
+  }
+  walk(schema, 'schema')
+}
 
 /* -------------------------------------------------------------------------- */
 /* 夹具                                                                        */

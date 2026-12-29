@@ -355,8 +355,11 @@ describe('市场索引', () => {
     }
     const script = [
       "const { readFile } = await import('node:fs/promises')",
+      "const { createRequire } = await import('node:module')",
       "const { pathToFileURL } = await import('node:url')",
-      "const { parseMarketIndex } = await import(pathToFileURL(process.env.MP_VALIDATOR).href)",
+      // 从宿主自己的包出发解析校验器，兼容平铺和嵌套两种 node_modules 布局
+      "const validator = createRequire(process.env.MP_HOST_PACKAGE).resolve('@deepseek-ai/dsh-plugin-market-index')",
+      "const { parseMarketIndex } = await import(pathToFileURL(validator).href)",
       'const index = parseMarketIndex(JSON.parse(await readFile(process.env.MP_INDEX, "utf8")), process.env.MP_INDEX_URL)',
       'const plugin = index.plugins.find((entry) => entry.name === process.env.MP_NAME)',
       'const version = plugin?.versions.find((entry) => entry.version === process.env.MP_VERSION)',
@@ -366,7 +369,7 @@ describe('市场索引', () => {
       env: {
         ...process.env,
         ELECTRON_RUN_AS_NODE: '1',
-        MP_VALIDATOR: join(installDir, 'node_modules', '@deepseek-ai', 'dsh-plugin-market-index', 'lib', 'index.js'),
+        MP_HOST_PACKAGE: join(installDir, 'package.json'),
         MP_INDEX: indexPath,
         MP_INDEX_URL: `git+${REPOSITORY_URL}`,
         MP_NAME: pkg.name,

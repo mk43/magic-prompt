@@ -1,0 +1,40 @@
+{
+  "format": 1,
+  "title": {
+    "en": "mk43 plugins",
+    "zh": "mk43 插件"
+  },
+  "plugins": [
+    {
+      "name": "magic-prompt",
+      "title": {
+        "en": "Magic Prompt",
+        "zh": "Magic Prompt"
+      },
+      "description": {
+        "en": "A prompt library beside the composer: your own prompts, a built-in shared set and a section refreshed on a schedule; copy, insert, or send a quick phrase in one click.",
+        "zh": "输入框旁的提示词库：我的提示词、内置公共提示词和定时刷新的动态提示词；一键复制、插入，或用快捷短语输入并发送。"
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByb2xlPSJpbWciIGFyaWEtbGFiZWw9Ik1hZ2ljIFByb21wdCI+CiAgPGRlZnM+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9Im1wLWJnIiB4MT0iMCIgeTE9IjAiIHgyPSIxIiB5Mj0iMSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iI0Y5NzMxNiIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiNEQjI3NzciLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgPC9kZWZzPgogIDxyZWN0IHg9IjQiIHk9IjQiIHdpZHRoPSI1NiIgaGVpZ2h0PSI1NiIgcng9IjE2IiBmaWxsPSJ1cmwoI21wLWJnKSIvPgogIDxnIGZpbGw9IiNGRkZGRkYiIHRyYW5zZm9ybT0idHJhbnNsYXRlKDMyIDMyKSBzY2FsZSgyLjEpIHRyYW5zbGF0ZSgtMTIgLTEyLjE1KSI+CiAgICA8cGF0aCBkPSJNMTEgMS42IFExMi43IDcuOCAxOS41IDkuMyBRMTIuNyAxMC44IDExIDE3IFE5LjMgMTAuOCAyLjUgOS4zIFE5LjMgNy44IDExIDEuNloiLz4KICAgIDxwYXRoIGQ9Ik0xNy44IDE2LjUgUTE4LjUgMTkgMjEuNSAxOS42IFExOC41IDIwLjIgMTcuOCAyMi43IFExNy4xIDIwLjIgMTQuMSAxOS42IFExNy4xIDE5IDE3LjggMTYuNVoiLz4KICA8L2c+Cjwvc3ZnPgo=",
+      "author": "mk43",
+      "homepage": "https://github.com/mk43/magic-prompt#readme",
+      "repository": {
+        "url": "https://github.com/mk43/magic-prompt"
+      },
+      "versions": [
+        {
+          "version": "1.0.0",
+          "publishTimestamp": 1798521650,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/mk43/magic-prompt",
+            "commit": "77474f3dd93081a6dc7090664848c3db457796dd"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.3"
+          }
+        }
+      ]
+    }
+  ]
+}

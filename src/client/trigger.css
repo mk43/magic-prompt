@@ -1,0 +1,1684 @@
+/*
+ * 贴输入框的 magic 面板样式（入口 src/ui/trigger.tsx）。
+ * 布局是宽卡片版：面板左右与输入框对齐，不压暗会话（遮罩全透明，只负责点外面关闭），
+ * 列表按卡片宽度自动分列，悬浮详情贴在卡片侧面。
+ * 外框在四个视图里是同一套：表头（图标 + magic + 页签 + 当前视图的动作 + X）、
+ * 快捷输入行（只在宿主能提交时）、筛选行（只在列表视图）、主体、底栏（只有统一的提示区）。
+ * 字层：标题 14/600，副标题与说明 12/400，正文 13/400，文件名 13/600 等宽，状态 13/500。
+ * 配色全部走宿主 token（--dsw-alias-*），不声明明暗方案：亮暗两套由宿主主题给出（#W19 裁定）。
+ * 控件形态抄自宿主已渲染的控件（分段页签、图标按钮、主按钮、胶囊标签、开关、输入框、浮层阴影），
+ * class 一律加 mpc- 前缀，与 src/ui/trigger*.tsx 一一对应，改名时两处一起改。
+ */
+.mpc-root {
+  --mpc-text: var(--dsw-alias-label-primary, #0f1115);
+  --mpc-ink2: var(--dsw-alias-label-secondary, #61666b);
+  --mpc-ink3: var(--dsw-alias-label-tertiary, #81858c);
+  --mpc-ink4: var(--dsw-alias-label-caption, #adb2b8);
+  --mpc-line: var(--dsw-alias-border-l1, rgba(0, 0, 0, 0.04));
+  --mpc-line2: var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.1));
+  --mpc-line3: var(--dsw-alias-border-l3, rgba(0, 0, 0, 0.12));
+  --mpc-line4: var(--dsw-alias-border-l4, rgba(0, 0, 0, 0.16));
+  --mpc-panel: var(--dsw-alias-bg-base, #ffffff);
+  --mpc-raised: var(--dsw-alias-bg-layer-3, #ffffff);
+  --mpc-well: var(--dsw-alias-bg-module-platform, #f5f6f7);
+  --mpc-card: var(--dsw-alias-card-fill, #fafafa);
+  --mpc-card-hover: var(--dsw-alias-card-fill-hover, #f5f5f5);
+  --mpc-hover: var(--dsw-alias-interactive-bg-hover, rgba(38, 49, 72, 0.06));
+  --mpc-active: var(--dsw-alias-interactive-bg-active, rgba(38, 49, 72, 0.1));
+  --mpc-fill: var(--dsw-alias-button-primary-fill, #0f1115);
+  --mpc-fill-hover: var(--dsw-alias-button-primary-hover, #43454a);
+  --mpc-on-fill: var(--dsw-alias-label-primary-foreground, #ffffff);
+  --mpc-focus: var(--dsw-alias-state-business-primary, #4176e6);
+  --mpc-focus-weak: color-mix(in srgb, var(--mpc-focus) 22%, transparent);
+  --mpc-danger: var(--dsw-alias-state-error-primary, #ec1313);
+  --mpc-danger-weak: var(--dsw-alias-interactive-bg-hover-danger, rgba(236, 19, 19, 0.05));
+  --mpc-good: color-mix(
+    in srgb,
+    var(--dsw-alias-state-success-primary, #22c55e) 62%,
+    var(--mpc-text)
+  );
+  --mpc-good-weak: color-mix(
+    in srgb,
+    var(--dsw-alias-state-success-primary, #22c55e) 12%,
+    transparent
+  );
+  --mpc-warn: color-mix(in srgb, var(--dsw-alias-state-warn-label, #dd8629) 66%, var(--mpc-text));
+  --mpc-warn-weak: color-mix(in srgb, var(--dsw-alias-state-warn-label, #dd8629) 12%, transparent);
+  /* 浮层阴影与宿主一致：0.5px 描边 + 两层很淡的投影，亮暗共用一套 */
+  --mpc-shadow: var(
+    --dsw-elevation-prominent,
+    0 0 0 0.5px var(--mpc-line2),
+    0 3px 8px 0 rgba(0, 0, 0, 0.04),
+    0 0 20px 0 rgba(0, 0, 0, 0.05)
+  );
+  color: var(--mpc-text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.mpc-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: transparent;
+  color: var(--mpc-ink2);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mpc-trigger svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+@media (hover: hover) {
+  .mpc-trigger:hover {
+    background: var(--mpc-hover);
+    color: var(--mpc-text);
+  }
+}
+.mpc-trigger[data-open='true'] {
+  background: var(--mpc-active);
+  color: var(--mpc-text);
+}
+.mpc-trigger:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--mpc-focus);
+  outline-offset: 1px;
+}
+/* 遮罩只负责「点面板外关闭」：全透明，不改会话背景（用户 2026-12-14 要求） */
+.mpc-scrim {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  z-index: 1;
+  background: transparent;
+  animation: mpc-fade 0.14s ease-out;
+}
+.mpc-pop {
+  position: fixed;
+  z-index: 2;
+  container: mpc-pop / inline-size;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  border: 1px solid var(--mpc-line2);
+  border-radius: var(--dsw-radius-xl, 20px);
+  background: var(--mpc-panel);
+  box-shadow: var(--mpc-shadow);
+  animation: mpc-rise 0.16s ease-out;
+}
+/* 第一段：表头。图标、名字、页签在四个视图里位置不变；右侧是当前视图的动作、分隔线、X */
+.mpc-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  height: 48px;
+  padding: 0 10px 0 14px;
+  border-bottom: 1px solid var(--mpc-line2);
+}
+.mpc-head > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.mpc-pop-title {
+  flex: none;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 分段页签：轨道 + 滑块 + 等分页签，形态抄宿主的 SegmentedTabs（sm） */
+.mpc-tabs {
+  --mpc-tabs-inset: 2px;
+  position: relative;
+  flex: none;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  margin-left: 4px;
+  padding: var(--mpc-tabs-inset);
+  border-radius: calc(var(--dsw-radius-md, 12px) + var(--mpc-tabs-inset));
+  background: var(--mpc-well);
+}
+.mpc-tabs-ind {
+  position: absolute;
+  inset: var(--mpc-tabs-inset) auto var(--mpc-tabs-inset) var(--mpc-tabs-inset);
+  box-sizing: border-box;
+  border: 0.5px solid var(--mpc-line3);
+  border-radius: var(--dsw-radius-md, 12px);
+  background: var(--mpc-raised);
+  transition: transform 0.18s ease;
+  pointer-events: none;
+}
+.mpc-tab {
+  position: relative;
+  justify-content: center;
+  height: 30px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--dsw-radius-md, 12px);
+  background: transparent;
+  color: var(--mpc-ink2);
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .mpc-tab:hover {
+    color: var(--mpc-text);
+  }
+}
+.mpc-tab[aria-selected='true'] {
+  color: var(--mpc-text);
+  font-weight: 500;
+}
+.mpc-tab:focus-visible {
+  outline: none;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+/* 表头右侧：当前视图的动作（图标按钮与主按钮都高 28，和 X 等高），与 X 之间一条短竖线 */
+.mpc-head-acts {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+.mpc-head-acts .mpc-icon {
+  width: 28px;
+  height: 28px;
+}
+.mpc-head-acts .mpc-btn {
+  height: 28px;
+}
+.mpc-head-sep {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  background: var(--mpc-line2);
+}
+.mpc-x {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: transparent;
+  color: var(--mpc-ink2);
+  cursor: pointer;
+}
+.mpc-x svg {
+  width: 16px;
+  height: 16px;
+}
+@media (hover: hover) {
+  .mpc-x:hover {
+    background: var(--mpc-hover);
+    color: var(--mpc-text);
+  }
+}
+.mpc-x:active {
+  background: var(--mpc-active);
+}
+.mpc-x:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--mpc-focus);
+  outline-offset: -1px;
+}
+/* 表头与筛选行之间：快捷输入行（DSH 浮层且宿主给了提交入口时才有） */
+.mpc-quick {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 40px;
+  padding: 0 10px 0 14px;
+  border-bottom: 1px solid var(--mpc-line);
+}
+.mpc-quick-label {
+  flex: none;
+  color: var(--mpc-ink3);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.mpc-quick-list {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.mpc-quick-list::-webkit-scrollbar {
+  display: none;
+}
+/* 一个快捷条目：文字按钮 + 发送图标按钮，中间留 8px 空隙（用户 2026-12-22：两个按钮不要挨着） */
+.mpc-q {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 3px 0 12px;
+  border: 1px solid var(--mpc-line2);
+  border-radius: 999px;
+  background: var(--mpc-card);
+}
+@media (hover: hover) {
+  .mpc-q:hover {
+    border-color: var(--mpc-line3);
+    background: var(--mpc-card-hover);
+  }
+}
+.mpc-q-text {
+  max-width: 168px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--mpc-text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 26px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.mpc-q-send {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--mpc-ink2);
+  cursor: pointer;
+}
+.mpc-q-send svg {
+  width: 14px;
+  height: 14px;
+}
+@media (hover: hover) {
+  .mpc-q-send:hover {
+    background: var(--mpc-fill);
+    color: var(--mpc-on-fill);
+  }
+}
+.mpc-q-send:active {
+  background: var(--mpc-fill-hover);
+}
+.mpc-q-text:focus-visible,
+.mpc-q-send:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--mpc-focus);
+  outline-offset: 1px;
+}
+/* 编辑态里这一行只是预览：条目按草稿显示，不响应点击 */
+.mpc-q-text:disabled,
+.mpc-q-send:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.mpc-quick-edit[data-on='true'] {
+  background: var(--mpc-active);
+  color: var(--mpc-text);
+  opacity: 1;
+  cursor: default;
+}
+/* 第二段：筛选行（只在列表视图出现）——搜索框、标签胶囊、筛选后的条数 */
+.mpc-filters {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  height: 44px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--mpc-line);
+}
+.mpc-search {
+  position: relative;
+  flex: 0 1 220px;
+  min-width: 120px;
+  display: flex;
+  align-items: center;
+}
+.mpc-search svg {
+  position: absolute;
+  left: 9px;
+  width: 15px;
+  height: 15px;
+  color: var(--mpc-ink3);
+  pointer-events: none;
+}
+.mpc-search-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px 0 30px;
+  border: 1px solid var(--mpc-line2);
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--mpc-raised);
+  color: var(--mpc-text);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+.mpc-search-input::placeholder {
+  color: var(--mpc-ink4);
+}
+.mpc-search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+}
+.mpc-search-input:focus {
+  border-color: var(--mpc-focus);
+  box-shadow: 0 0 0 2px var(--mpc-focus-weak);
+}
+.mpc-chips {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.mpc-chips::-webkit-scrollbar {
+  display: none;
+}
+/* 标签胶囊：形态抄宿主的 Tag（neutral / solid） */
+.mpc-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--mpc-well);
+  color: var(--mpc-ink2);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .mpc-chip:hover {
+    background: var(--mpc-card-hover);
+    color: var(--mpc-text);
+  }
+}
+.mpc-chip[aria-pressed='true'] {
+  background: var(--mpc-text);
+  color: var(--mpc-panel);
+}
+.mpc-chip:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--mpc-focus);
+  outline-offset: 1px;
+}
+.mpc-n {
+  color: var(--mpc-ink2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.mpc-chip[aria-pressed='true'] .mpc-n {
+  color: inherit;
+  opacity: 0.7;
+}
+.mpc-count {
+  flex: none;
+  color: var(--mpc-ink2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* 第三段：主体 */
+.mpc-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.mpc-list {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
+  grid-auto-rows: max-content;
+  align-content: start;
+  gap: 10px;
+  padding: 12px 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.mpc-scroll {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* 编辑器：一屏放下，正文框跟着面板长高；只有面板被压得很矮时才滚动 */
+.mpc-fit {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.mpc-empty {
+  grid-column: 1/-1;
+  margin: 0;
+  padding: 28px 8px;
+  text-align: center;
+  color: var(--mpc-ink2);
+  font-size: 13px;
+}
+.mpc-card {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  box-sizing: border-box;
+  border: 1px solid var(--mpc-line2);
+  border-radius: var(--dsw-radius-md, 12px);
+  background: var(--mpc-card);
+  transition:
+    border-color 0.12s,
+    background-color 0.12s;
+}
+@media (hover: hover) {
+  .mpc-card:hover {
+    border-color: var(--mpc-line3);
+    background: var(--mpc-card-hover);
+  }
+}
+.mpc-card[data-active='true'] {
+  border-color: var(--mpc-focus);
+  box-shadow: 0 0 0 2px var(--mpc-focus-weak);
+}
+.mpc-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 26px;
+}
+.mpc-card-head h4 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding-top: 2px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+.mpc-tag {
+  display: inline-block;
+  height: 18px;
+  margin-left: 6px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--mpc-well);
+  color: var(--mpc-ink2);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 18px;
+  vertical-align: 1px;
+  white-space: nowrap;
+}
+/* 卡片最下面一行的标签小片（我的卡片是这一行本身，公共卡片包在 .mpc-card-foot 里）；没有标签就不渲染 */
+.mpc-card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: auto;
+}
+.mpc-card-tags .mpc-tag {
+  margin-left: 0;
+}
+.mpc-card p {
+  margin: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--mpc-ink2);
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* 卡片动作固定在右上角：编辑、删除、提示、复制（图标按钮）｜ 插入（主色图标按钮） */
+.mpc-acts {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.mpc-icon {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: transparent;
+  color: var(--mpc-ink2);
+  cursor: pointer;
+}
+.mpc-icon svg {
+  width: 15px;
+  height: 15px;
+}
+@media (hover: hover) {
+  .mpc-icon:hover {
+    background: var(--mpc-hover);
+    color: var(--mpc-text);
+  }
+  .mpc-icon[data-mpc-act='delete']:hover {
+    background: var(--mpc-danger-weak);
+    color: var(--mpc-danger);
+  }
+}
+.mpc-icon:active {
+  background: var(--mpc-active);
+}
+.mpc-icon:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--mpc-focus);
+  outline-offset: -1px;
+}
+.mpc-icon:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.mpc-icon-primary {
+  background: var(--mpc-fill);
+  color: var(--mpc-on-fill);
+}
+@media (hover: hover) {
+  .mpc-icon-primary:hover {
+    background: var(--mpc-fill-hover);
+    color: var(--mpc-on-fill);
+  }
+}
+.mpc-icon[data-armed='true'] {
+  background: var(--mpc-danger);
+  color: var(--mpc-on-fill);
+}
+.mpc-icon[data-mpc-act='tips'][data-open='true'] {
+  background: var(--mpc-active);
+  color: var(--mpc-text);
+}
+/* 角标：键入与复制次数，0 不渲染；绝对定位在图标右上角，不占按钮布局、不挤图标 */
+.mpc-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border: 1px solid var(--mpc-line4);
+  border-radius: 999px;
+  background: var(--mpc-raised);
+  color: var(--mpc-text);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+/* 提示浮层：固定定位（坐标相对视口，和面板自己的落点同一套），所以列表的 overflow 裁不到它；
+   落点由 trigger-model 的 placeTips 先按面板 padding box 内坐标算，再由 trigger-panel 加回面板原点换算成视口坐标，
+   量完之前不可见。不占布局，不撑高卡片、不改列表排布 */
+.mpc-tips {
+  position: fixed;
+  z-index: 2;
+  display: block;
+  width: 260px;
+  max-width: calc(100% - 12px);
+  box-sizing: border-box;
+  padding: 8px 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--mpc-line2);
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--mpc-raised);
+  box-shadow: var(--mpc-shadow);
+  animation: mpc-fade 0.12s ease-out;
+}
+.mpc-tips-text {
+  display: block;
+  color: var(--mpc-ink2);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* 公共卡片最下面一行：来源指示（shared 是锁形图标，dynamic 是文字）后面跟标签小片 */
+.mpc-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 18px;
+  margin-top: auto;
+  color: var(--mpc-ink2);
+  font-size: 12px;
+}
+.mpc-card-foot .mpc-card-tags {
+  margin-top: 0;
+}
+.mpc-card-foot .mpc-src {
+  flex: 0 1 auto;
+}
+.mpc-lock {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--mpc-ink3);
+}
+.mpc-lock svg {
+  width: 13px;
+  height: 13px;
+}
+.mpc-src {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mpc-uses {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+}
+.mpc-use {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.mpc-use svg {
+  width: 13px;
+  height: 13px;
+  color: var(--mpc-ink3);
+}
+/* 悬浮详情：贴卡片侧面的浮层，用宿主的第三层底色与浮层阴影 */
+.mpc-detail {
+  position: fixed;
+  z-index: 3;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  overflow: hidden;
+  border-radius: var(--dsw-radius-md, 12px);
+  background: var(--mpc-raised);
+  box-shadow: var(--mpc-shadow);
+  animation: mpc-fade 0.12s ease-out;
+}
+.mpc-detail h5 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.mpc-detail-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.mpc-detail-tags .mpc-tag {
+  margin-left: 0;
+}
+.mpc-detail p {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--mpc-ink2);
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mpc-detail-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--mpc-ink2);
+  font-size: 12px;
+}
+/* 设置与编辑器表单 */
+.mpc-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.mpc-editor {
+  flex: 1;
+  gap: 10px;
+}
+/* 标题与标签并排，正文框吃掉剩余高度 */
+.mpc-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+.mpc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.mpc-field-text {
+  flex: 1;
+}
+.mpc-field-text .mpc-textarea {
+  flex: 1;
+  min-height: 96px;
+  resize: none;
+}
+/* 提示框固定三行高、紧凑、不可拖拽；正文框让出高度，编辑页仍然一屏放下 */
+.mpc-field-tips {
+  flex: none;
+}
+.mpc-field-tips .mpc-textarea {
+  flex: none;
+  min-height: 0;
+  padding: 6px 10px;
+  line-height: 1.5;
+  resize: none;
+}
+.mpc-input,
+.mpc-textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--mpc-line2);
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--mpc-raised);
+  color: var(--mpc-text);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+.mpc-input {
+  height: 32px;
+  padding: 0 10px;
+}
+.mpc-textarea {
+  min-height: 120px;
+  padding: 8px 10px;
+  line-height: 1.6;
+  resize: vertical;
+}
+.mpc-input::placeholder,
+.mpc-textarea::placeholder {
+  color: var(--mpc-ink4);
+}
+.mpc-input:focus,
+.mpc-textarea:focus {
+  border-color: var(--mpc-focus);
+  box-shadow: 0 0 0 2px var(--mpc-focus-weak);
+}
+/* 快捷编辑态：每行一个输入框 + 上移 / 下移 / 删除 */
+.mpc-qedit {
+  gap: 8px;
+}
+.mpc-qedit-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.mpc-qedit-row .mpc-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+}
+.mpc-qedit-add {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+.mpc-qedit-note {
+  margin: 0;
+  color: var(--mpc-ink2);
+  font-size: 12px;
+  line-height: 18px;
+}
+/* 设置页：两栏；每个分区是「标题 + 副标题 + 卡片」，标题与副标题分出主次 */
+.mpc-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  gap: 0 36px;
+  align-items: start;
+}
+.mpc-col {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+.mpc-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.mpc-sec-title {
+  margin: 0;
+  color: var(--mpc-text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.mpc-sec-sub {
+  margin: 0;
+  color: var(--mpc-ink2);
+  font-size: 12px;
+  line-height: 18px;
+}
+.mpc-box {
+  box-sizing: border-box;
+  min-width: 0;
+  margin-top: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--mpc-line);
+  border-radius: var(--dsw-radius-md, 12px);
+  background: var(--mpc-card);
+}
+.mpc-auto {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  min-height: 48px;
+}
+/* 自动刷新：第一行是状态与开关，第二行是定时任务的任务名与频率 */
+.mpc-auto-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.mpc-task {
+  margin: 0;
+  color: var(--mpc-ink3);
+  font-size: 12px;
+  line-height: 18px;
+}
+/* 数据目录校验结果：输入框下方固定一行，图标 + 解析后的路径 + 结论；放不下时省略 */
+.mpc-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 18px;
+  min-width: 0;
+  margin: 6px 0 0;
+  color: var(--mpc-ink2);
+  font-size: 12px;
+  line-height: 18px;
+}
+.mpc-check > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.mpc-check[data-status='ok'] {
+  color: var(--mpc-good);
+}
+.mpc-check[data-status='bad'] {
+  color: var(--mpc-warn);
+}
+.mpc-check[data-status=''] {
+  color: var(--mpc-ink3);
+}
+.mpc-check-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.mpc-check-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.mpc-tip {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--mpc-ink2);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 自动刷新的状态前面一颗圆点：开启是成功色，关闭是三级文字色 */
+.mpc-tip[data-mpc-auto-tip]::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--mpc-ink3);
+  vertical-align: 1px;
+}
+.mpc-tip[data-mpc-auto-tip][data-on='true']::before {
+  background: var(--mpc-good);
+}
+/* 开关：形态抄宿主的 Switch（36×20，轨道 border-l3 / brand-primary，滑块 16） */
+.mpc-switch {
+  position: relative;
+  flex: none;
+  width: 36px;
+  height: 20px;
+}
+.mpc-switch input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.mpc-switch span {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: var(--mpc-line3);
+  transition: background 0.12s ease;
+}
+.mpc-switch span::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--dsw-alias-switch-thumb, #ffffff);
+  transition:
+    transform 0.12s ease,
+    background-color 0.12s ease;
+}
+.mpc-switch input:checked + span {
+  background: var(--mpc-fill);
+}
+.mpc-switch input:checked + span::after {
+  background: var(--mpc-on-fill);
+  transform: translateX(16px);
+}
+.mpc-switch input:disabled {
+  cursor: not-allowed;
+}
+.mpc-switch input:disabled + span {
+  opacity: 0.5;
+}
+.mpc-switch input:focus-visible + span {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--mpc-focus);
+  outline-offset: 2px;
+}
+/* 提示词文件：一张卡片三行，每行是「文件名 + 权限胶囊 + 状态」和一句说明 */
+.mpc-files {
+  margin: 4px 0 0;
+  padding: 0 12px;
+  list-style: none;
+}
+.mpc-file {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 0;
+  border-top: 1px solid var(--mpc-line);
+}
+.mpc-file:first-child {
+  border-top: 0;
+}
+.mpc-file-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.mpc-file-name {
+  color: var(--mpc-text);
+  font:
+    600 13px/20px ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+}
+.mpc-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--mpc-well);
+  color: var(--mpc-ink2);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+/* 可读写的文件用实心胶囊，和只读一眼能分开 */
+.mpc-pill[data-write='true'] {
+  background: var(--mpc-text);
+  color: var(--mpc-panel);
+}
+.mpc-file-status {
+  flex: 1;
+  min-width: 0;
+  color: var(--mpc-text);
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mpc-file-status[data-failed='true'] {
+  color: var(--mpc-warn);
+}
+/* shared.json 行的「载入默认」：状态右边的文字按钮，比表头的动作矮一号 */
+.mpc-file-load {
+  height: 24px;
+}
+.mpc-file-desc {
+  margin: 0;
+  color: var(--mpc-ink2);
+  font-size: 12px;
+  line-height: 18px;
+}
+/* 窄面板：两栏收成一栏，主体自己滚动 */
+@container mpc-pop (max-width: 680px) {
+  .mpc-settings {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+}
+/* 很窄的面板：表头先让出名字，保证页签、动作和 X 不打架 */
+@container mpc-pop (max-width: 520px) {
+  .mpc-pop-title {
+    display: none;
+  }
+}
+/* 第四段：底栏。只有统一的提示区；动作都在表头右侧 */
+.mpc-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  box-sizing: border-box;
+  height: 48px;
+  padding: 0 14px;
+  border-top: 1px solid var(--mpc-line2);
+}
+.mpc-hint {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  height: 28px;
+}
+.mpc-txt {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  color: var(--mpc-ink2);
+  font-size: 12px;
+  line-height: 28px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 有话要说时套一层胶囊底色；文字左缘不动，胶囊向左多伸出 8px */
+.mpc-hint[data-tone='warn'] .mpc-txt,
+.mpc-hint[data-tone='good'] .mpc-txt {
+  margin-left: -8px;
+  padding: 0 8px;
+  border-radius: var(--dsw-radius-sm, 8px);
+}
+.mpc-hint[data-tone='warn'] .mpc-txt {
+  background: var(--mpc-warn-weak);
+  color: var(--mpc-warn);
+}
+.mpc-hint[data-tone='good'] .mpc-txt {
+  background: var(--mpc-good-weak);
+  color: var(--mpc-good);
+}
+.mpc-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: transparent;
+  color: var(--mpc-ink2);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mpc-btn svg {
+  width: 15px;
+  height: 15px;
+}
+@media (hover: hover) {
+  .mpc-btn:hover {
+    background: var(--mpc-hover);
+    color: var(--mpc-text);
+  }
+}
+.mpc-btn:active {
+  background: var(--mpc-active);
+}
+.mpc-btn:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--mpc-focus);
+  outline-offset: 1px;
+}
+.mpc-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.mpc-btn-primary {
+  background: var(--mpc-fill);
+  color: var(--mpc-on-fill);
+  font-weight: 500;
+}
+@media (hover: hover) {
+  .mpc-btn-primary:hover {
+    background: var(--mpc-fill-hover);
+    color: var(--mpc-on-fill);
+  }
+}
+@keyframes mpc-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes mpc-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mpc-scrim,
+  .mpc-pop,
+  .mpc-detail,
+  .mpc-card,
+  .mpc-tabs-ind,
+  .mpc-switch span,
+  .mpc-switch span::after {
+    animation: none;
+    transition: none;
+  }
+}
+/* ---------------------------------------------------------------------------
+ * 侧栏页面里的同一块面板（根元素多一个 mpc-page）：不定位、不投影，跟着页面容器长高。
+ * 下面只写页面模式多出来的部分，控件的底色、边框与内边距沿用上面的规则。
+ * 宿主对 button / input / textarea 设了基础样式（特异度 0,1,1），会盖掉上面单类规则里的
+ * 颜色、底色、边框、圆角、内边距与字号，所以页面模式按控件带根类名前缀重声明一遍。
+ * ------------------------------------------------------------------------- */
+.mpc-root.mpc-page {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  container: mpc-pop / inline-size;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--mpc-line2);
+  border-radius: var(--dsw-radius-xl, 20px);
+  background: var(--mpc-panel);
+}
+.mpc-root.mpc-page .mpc-tab {
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--dsw-radius-md, 12px);
+  background: transparent;
+  color: var(--mpc-ink2);
+  font-size: 14px;
+  line-height: 20px;
+}
+.mpc-root.mpc-page .mpc-tab[aria-selected='true'] {
+  color: var(--mpc-text);
+}
+@media (hover: hover) {
+  .mpc-root.mpc-page .mpc-tab:hover {
+    color: var(--mpc-text);
+  }
+}
+.mpc-root.mpc-page .mpc-tab:focus-visible {
+  outline: none;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+.mpc-root.mpc-page .mpc-chip {
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--mpc-well);
+  color: var(--mpc-ink2);
+  font-size: 12px;
+  line-height: 1;
+}
+@media (hover: hover) {
+  .mpc-root.mpc-page .mpc-chip:hover {
+    background: var(--mpc-card-hover);
+    color: var(--mpc-text);
+  }
+}
+.mpc-root.mpc-page .mpc-chip[aria-pressed='true'] {
+  background: var(--mpc-text);
+  color: var(--mpc-panel);
+}
+.mpc-root.mpc-page .mpc-chip:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--mpc-focus);
+  outline-offset: 1px;
+}
+.mpc-root.mpc-page .mpc-icon {
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: transparent;
+  color: var(--mpc-ink2);
+}
+@media (hover: hover) {
+  .mpc-root.mpc-page .mpc-icon:hover {
+    background: var(--mpc-hover);
+    color: var(--mpc-text);
+  }
+  .mpc-root.mpc-page .mpc-icon[data-mpc-act='delete']:hover {
+    background: var(--mpc-danger-weak);
+    color: var(--mpc-danger);
+  }
+}
+.mpc-root.mpc-page .mpc-icon:active {
+  background: var(--mpc-active);
+}
+.mpc-root.mpc-page .mpc-icon:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--mpc-focus);
+  outline-offset: -1px;
+}
+.mpc-root.mpc-page .mpc-icon:disabled {
+  cursor: not-allowed;
+}
+.mpc-root.mpc-page .mpc-icon-primary {
+  background: var(--mpc-fill);
+  color: var(--mpc-on-fill);
+}
+@media (hover: hover) {
+  .mpc-root.mpc-page .mpc-icon-primary:hover {
+    background: var(--mpc-fill-hover);
+    color: var(--mpc-on-fill);
+  }
+}
+.mpc-root.mpc-page .mpc-icon[data-armed='true'] {
+  background: var(--mpc-danger);
+  color: var(--mpc-on-fill);
+}
+.mpc-root.mpc-page .mpc-icon[data-mpc-act='tips'][data-open='true'] {
+  background: var(--mpc-active);
+  color: var(--mpc-text);
+}
+.mpc-root.mpc-page .mpc-btn {
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: transparent;
+  color: var(--mpc-ink2);
+  font-size: 13px;
+  line-height: 1;
+}
+@media (hover: hover) {
+  .mpc-root.mpc-page .mpc-btn:hover {
+    background: var(--mpc-hover);
+    color: var(--mpc-text);
+  }
+}
+.mpc-root.mpc-page .mpc-btn:active {
+  background: var(--mpc-active);
+}
+.mpc-root.mpc-page .mpc-btn:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--mpc-focus);
+  outline-offset: 1px;
+}
+.mpc-root.mpc-page .mpc-btn:disabled {
+  cursor: not-allowed;
+}
+.mpc-root.mpc-page .mpc-btn-primary {
+  background: var(--mpc-fill);
+  color: var(--mpc-on-fill);
+  font-weight: 500;
+}
+@media (hover: hover) {
+  .mpc-root.mpc-page .mpc-btn-primary:hover {
+    background: var(--mpc-fill-hover);
+    color: var(--mpc-on-fill);
+  }
+}
+.mpc-root.mpc-page .mpc-search-input,
+.mpc-root.mpc-page .mpc-input,
+.mpc-root.mpc-page .mpc-textarea {
+  border: 1px solid var(--mpc-line2);
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--mpc-raised);
+}
+.mpc-root.mpc-page .mpc-search-input {
+  padding: 0 8px 0 30px;
+}
+.mpc-root.mpc-page .mpc-input {
+  padding: 0 10px;
+}
+.mpc-root.mpc-page .mpc-textarea {
+  padding: 8px 10px;
+}
+/* 输入框的焦点态是边框变色加一圈淡色，宿主的焦点框在这里会叠成两层 */
+.mpc-root.mpc-page .mpc-search-input:focus-visible,
+.mpc-root.mpc-page .mpc-input:focus-visible,
+.mpc-root.mpc-page .mpc-textarea:focus-visible,
+.mpc-root.mpc-page .mpc-switch input:focus-visible {
+  outline: none;
+}
+/* 页面里的卡片多一行：id 与字数；正文里的 {{变量}} 高亮出来 */
+.mpc-card .mpc-card-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  overflow: hidden;
+  color: var(--mpc-ink3);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.mpc-id {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--mpc-ink2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.mpc-var {
+  padding: 0 3px;
+  border-radius: 4px;
+  background: var(--mpc-focus-weak);
+  color: inherit;
+  font: inherit;
+}
+.mpc-link {
+  color: var(--mpc-focus);
+  text-decoration: none;
+}
+.mpc-link:hover {
+  text-decoration: underline;
+}
+/* 列表下方的使用统计：占满整行 */
+.mpc-stats {
+  grid-column: 1/-1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border: 1px solid var(--mpc-line);
+  border-radius: var(--dsw-radius-md, 12px);
+  background: var(--mpc-well);
+}
+.mpc-stats-title {
+  margin: 0;
+  color: var(--mpc-text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.mpc-stats-note {
+  margin: 0;
+  color: var(--mpc-ink2);
+  font-size: 12px;
+  line-height: 18px;
+}
+.mpc-stats-problem {
+  margin: 0;
+  color: var(--mpc-warn);
+  font-size: 12px;
+  line-height: 18px;
+}
+.mpc-stats-empty {
+  margin: 0;
+  color: var(--mpc-ink3);
+  font-size: 12px;
+  line-height: 18px;
+}
+.mpc-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  margin: 2px 0;
+}
+.mpc-facts > div {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.mpc-facts dt {
+  color: var(--mpc-ink2);
+  font-size: 12px;
+  line-height: 18px;
+}
+.mpc-facts dd {
+  margin: 0;
+  color: var(--mpc-text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.mpc-rank {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mpc-rank-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 18px;
+}
+.mpc-rank-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--mpc-text);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.mpc-rank-counts {
+  flex: none;
+  color: var(--mpc-ink2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.mpc-rank-time {
+  flex: none;
+  color: var(--mpc-ink3);
+  white-space: nowrap;
+}
+/* 设置页：已保存设置的 JSON 预览 */
+.mpc-json {
+  display: block;
+  margin-top: 4px;
+  padding: 8px 10px;
+  overflow-x: auto;
+  border: 1px solid var(--mpc-line);
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--mpc-well);
+  color: var(--mpc-ink2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* 模态对话框（变量填空只在页面里，覆盖确认两个宿主都有）：套面板同一套 token */
+.mpc-dialog {
+  width: min(520px, calc(100% - 32px));
+  max-height: calc(100% - 48px);
+  box-sizing: border-box;
+  margin: auto;
+  padding: 16px 18px;
+  overflow-y: auto;
+  border: 1px solid var(--mpc-line2);
+  border-radius: var(--dsw-radius-xl, 20px);
+  background: var(--mpc-panel);
+  box-shadow: var(--mpc-shadow);
+  color: var(--mpc-text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.mpc-dialog::backdrop {
+  background: color-mix(in srgb, var(--mpc-text) 32%, transparent);
+}
+.mpc-dialog-title {
+  margin: 0;
+  color: var(--mpc-text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.mpc-dialog-sub {
+  margin: 4px 0 12px;
+  color: var(--mpc-ink2);
+  font-size: 12px;
+  line-height: 18px;
+}
+.mpc-fill-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mpc-field-label {
+  margin: 0;
+  color: var(--mpc-ink2);
+  font-size: 12px;
+  line-height: 18px;
+}
+p.mpc-field-label {
+  margin-top: 12px;
+}
+.mpc-preview {
+  max-height: 160px;
+  margin-top: 4px;
+  padding: 8px 10px;
+  overflow-y: auto;
+  border: 1px solid var(--mpc-line);
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--mpc-well);
+  color: var(--mpc-ink2);
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mpc-fill-status {
+  margin: 8px 0 0;
+  color: var(--mpc-ink2);
+  font-size: 12px;
+  line-height: 18px;
+}
+.mpc-dialog-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}

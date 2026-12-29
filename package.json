@@ -1,0 +1,72 @@
+{
+  "name": "magic-prompt",
+  "version": "1.0.0",
+  "description": "Magic Prompt for DeepSeek Harness: a composer-side prompt panel with your own, shared and refreshed prompts, one-click quick inputs, and usage stats.",
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "prompts",
+    "prompt-library",
+    "productivity"
+  ],
+  "license": "MIT",
+  "author": "mk43",
+  "homepage": "https://github.com/mk43/magic-prompt#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mk43/magic-prompt.git"
+  },
+  "type": "module",
+  "main": "./index.js",
+  "engines": {
+    "dsh": "^0.3.0-rc.3"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.host.json && tsc --noEmit -p tsconfig.client.json",
+    "test": "node --test",
+    "check": "npm run typecheck && npm test && npm run build"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "*",
+    "@deepseek-ai/dsh-client-ui-conversation": "*",
+    "@deepseek-ai/dsh-host-webserver": "*",
+    "@deepseek-ai/dsh-tools": "*"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.0",
+    "@types/react": "~19.3",
+    "@types/react-dom": "~19.3",
+    "esbuild": "^0.28.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-test-renderer": "19.3.1",
+    "typescript": "6.0.3"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}

@@ -1,0 +1,416 @@
+{
+  "read-refresh-context": {
+    "description": "读取刷新 dynamic.json 需要的上下文：自动刷新开关、HOME DATA 目录及其探测结果、是否有待处理的刷新请求、上次成功刷新时间与上次结果。只读，不读提示词内容，不访问网络。设置或状态文件有问题时返回默认值并在 problem 里说明，不抛错",
+    "parameters": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "autoRefresh": {
+          "type": "boolean",
+          "description": "设置里的自动刷新开关；为 false 时不要拉取或写入新数据，只用 write-dynamic 记一条 ok 为 true 的跳过说明。"
+        },
+        "homeData": {
+          "type": "string",
+          "description": "设置里保存的 HOME DATA 目录，未展开 ~。"
+        },
+        "homeDataResolved": {
+          "type": "string",
+          "description": "展开 ~ 之后的 HOME DATA 目录绝对路径；dynamic.json 与 prompts.json 都在这里。"
+        },
+        "requestedAt": {
+          "type": "string",
+          "description": "面板请求刷新的时间（ISO 8601）；没有待处理的请求时为空串。"
+        },
+        "refreshedAt": {
+          "type": "string",
+          "description": "最近一次成功写入 dynamic.json 的时间（ISO 8601）；从未刷新时为空串。"
+        },
+        "lastResult": {
+          "type": "object",
+          "description": "最近一次刷新动作的结果；从未记录过时 present 为 false。",
+          "properties": {
+            "present": {
+              "type": "boolean",
+              "description": "是否记录过刷新结果。"
+            },
+            "ok": {
+              "type": "boolean",
+              "description": "最近一次刷新是否成功；present 为 false 时为 false。"
+            },
+            "at": {
+              "type": "string",
+              "description": "记录这次结果的时间（ISO 8601）；present 为 false 时为空串。"
+            },
+            "message": {
+              "type": "string",
+              "description": "上次写下的结果说明；没有时为空串。"
+            }
+          },
+          "required": [
+            "present",
+            "ok",
+            "at",
+            "message"
+          ],
+          "additionalProperties": false
+        },
+        "problem": {
+          "type": "string",
+          "description": "设置文件或 state.json 读不到、内容无效时的说明；正常为空串。"
+        },
+        "homeDataCheck": {
+          "type": "object",
+          "description": "数据目录的只读探测结果；探测不创建任何文件。status 不是 ok 时写入 dynamic.json 可能失败。",
+          "properties": {
+            "status": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "missing",
+                "not-directory",
+                "unwritable",
+                "invalid"
+              ],
+              "description": "ok 存在且可写；missing 目录不存在但最近的上级目录可写，第一次写入时自动创建；not-directory 路径本身或它的上级路径不是目录；unwritable 目录或最近的上级目录不可写；invalid 目录解析不出来或探测出错。"
+            },
+            "message": {
+              "type": "string",
+              "description": "面向用户的结论说明。"
+            }
+          },
+          "required": [
+            "status",
+            "message"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "autoRefresh",
+        "homeData",
+        "homeDataResolved",
+        "requestedAt",
+        "refreshedAt",
+        "lastResult",
+        "problem",
+        "homeDataCheck"
+      ],
+      "additionalProperties": false
+    },
+    "errors": []
+  },
+  "read-dynamic": {
+    "description": "只读地读取 dynamic.json 当前内容，供 Bot 在刷新前了解已有条目。文件不存在、读不到或任一条不合法时 prompts 为空数组并在 problem 里说明，不抛错",
+    "parameters": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "dynamic.json 的绝对路径。"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "dynamic.json 里的 updatedAt（ISO 8601）；读不到时为空串。"
+        },
+        "prompts": {
+          "type": "array",
+          "description": "dynamic.json 里的提示词，顺序与文件一致。",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "提示词的稳定 id（dynamic- 加内容的 SHA-256 前 16 位）。"
+              },
+              "title": {
+                "type": "string",
+                "description": "提示词标题。"
+              },
+              "text": {
+                "type": "string",
+                "description": "提示词正文，{{变量}} 占位符原样保留。"
+              },
+              "tips": {
+                "type": "string",
+                "description": "提示段（来源、使用方法等）；dynamic.json 里存的值，旧文件没有存时为空串。write-dynamic 原样带回来就不会丢提示。"
+              },
+              "tags": {
+                "type": "array",
+                "description": "标签列表，没有标签时为空数组。",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "source": {
+                "type": "string",
+                "description": "这条提示词的来源说明，例如 知乎、网页检索、本地会话。"
+              },
+              "url": {
+                "type": "string",
+                "description": "来源链接（http 或 https）；没有时为空串。"
+              },
+              "fetchedAt": {
+                "type": "string",
+                "description": "这条提示词的抓取时间（ISO 8601）；没有时为空串。"
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "text",
+              "tips",
+              "tags",
+              "source",
+              "url",
+              "fetchedAt"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "problem": {
+          "type": "string",
+          "description": "dynamic.json 不存在、读不到或格式错时的说明；正常为空串。"
+        }
+      },
+      "required": [
+        "path",
+        "updatedAt",
+        "prompts",
+        "problem"
+      ],
+      "additionalProperties": false
+    },
+    "errors": []
+  },
+  "write-dynamic": {
+    "description": "记录一次动态刷新。给出 prompts 时校验后整体原子写入 dynamic.json，并把 state.json 的 refreshedAt 设为当前时间；省略 prompts 时一个字节都不动 dynamic.json（用于拉取失败或跳过），不设 refreshedAt。两种情况都清掉待处理的刷新请求，并写入 lastResult。输入不合规、文件写入失败或 state.json 不可用时抛业务错误",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "prompts": {
+          "type": "array",
+          "description": "刷新后的全部提示词，整体替换 dynamic.json；省略表示这次不写数据。最多 2000 条；标题首尾空白会被去除且不能为空、不超过 200 个字符，正文首尾空白会被去除且不能为空、按 UTF-8 计不超过 8 KiB，标签最多 8 个且每个不超过 32 个字符，source 不能为空且不超过 200 个字符，url 只接受 http 或 https，fetchedAt 必须是 ISO 8601 时间，tips 可省略（首尾空白会被去除，去除后为空等于没有提示且不写进文件）。",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "提示词标题。"
+              },
+              "text": {
+                "type": "string",
+                "description": "提示词正文，{{变量}} 占位符原样保留。"
+              },
+              "tips": {
+                "type": "string",
+                "description": "可选提示（来源、使用方法等），首尾空白会被去除，去除后为空等于没有提示且不写进文件，按 UTF-8 计不超过 8 KiB。"
+              },
+              "tags": {
+                "type": "array",
+                "description": "可选标签，首尾空白会被去除并去重。",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "source": {
+                "type": "string",
+                "description": "这条提示词的来源说明，例如 知乎、网页检索、本地会话。"
+              },
+              "url": {
+                "type": "string",
+                "description": "可选来源链接，只接受 http 或 https。"
+              },
+              "fetchedAt": {
+                "type": "string",
+                "description": "可选抓取时间，ISO 8601。"
+              }
+            },
+            "required": [
+              "title",
+              "text",
+              "source"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "message": {
+          "type": "string",
+          "description": "写进 lastResult 的结果说明，例如失败原因或「自动刷新已关闭，跳过」；可省略，不超过 500 个字符。"
+        },
+        "ok": {
+          "type": "boolean",
+          "description": "这次刷新是否成功。给出 prompts 时缺省为 true，且不允许显式给 false；省略 prompts 时缺省为 false。"
+        }
+      },
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "dynamic.json 的绝对路径。"
+        },
+        "written": {
+          "type": "boolean",
+          "description": "这次是否写入了 dynamic.json。"
+        },
+        "total": {
+          "type": "integer",
+          "description": "这次之后 dynamic.json 里的提示词条数；没有写入时为 0。"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "写入后 dynamic.json 里的 updatedAt（ISO 8601）；没有写入时为空串。"
+        },
+        "refreshedAt": {
+          "type": "string",
+          "description": "写入后 state.json 里的 refreshedAt（ISO 8601）；没有写入时保持原值。"
+        },
+        "lastResult": {
+          "type": "object",
+          "description": "写入后 state.json 里的 lastResult。",
+          "properties": {
+            "present": {
+              "type": "boolean",
+              "description": "恒为 true。"
+            },
+            "ok": {
+              "type": "boolean",
+              "description": "这次刷新是否成功。"
+            },
+            "at": {
+              "type": "string",
+              "description": "记录这次结果的时间（ISO 8601）。"
+            },
+            "message": {
+              "type": "string",
+              "description": "这次写下的结果说明；没有时为空串。"
+            }
+          },
+          "required": [
+            "present",
+            "ok",
+            "at",
+            "message"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "path",
+        "written",
+        "total",
+        "updatedAt",
+        "refreshedAt",
+        "lastResult"
+      ],
+      "additionalProperties": false
+    },
+    "errors": [
+      {
+        "codeName": "INVALID_INPUT",
+        "description": "输入不合规，dynamic.json 与 state.json 都保持不变"
+      },
+      {
+        "codeName": "DYNAMIC_WRITE_FAILED",
+        "description": "dynamic.json 写入失败，已有内容保持不变，state.json 也没有改动"
+      },
+      {
+        "codeName": "STATE_BROKEN",
+        "description": "现有 state.json 无法读取或结构无效；为避免覆盖已有内容，这次刷新没有写入任何文件"
+      },
+      {
+        "codeName": "STATE_WRITE_FAILED",
+        "description": "state.json 写入失败，已有内容保持不变；若这次给出了 prompts，dynamic.json 可能已经写入"
+      }
+    ]
+  },
+  "append-prompt": {
+    "description": "向 HOME DATA 目录里的 prompts.json 追加一条提示词，供 Bot 把会话里有用的提示词留给用户；文件不存在或只含空白时新建。按标题与正文去重（提示不同也算同一条），已存在时不改动文件并返回 appended 为 false。只追加，不改已有条目，不改设置，不写 shared.json，不访问网络",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "提示词标题，首尾空白会被去除，不能为空，不能含换行，不能超过 200 个字符。"
+        },
+        "text": {
+          "type": "string",
+          "description": "提示词正文，首尾空行会被去除，不能为空，按 UTF-8 计不超过 8 KiB；{{变量}} 占位符原样保留。"
+        },
+        "tips": {
+          "type": "string",
+          "description": "可选提示（来源、使用方法等），首尾空白会被去除，去除后为空等于没有提示，按 UTF-8 计不超过 8 KiB。提示只显示在卡片上，不会随键入或复制进入输入框。"
+        },
+        "tags": {
+          "type": "array",
+          "description": "可选标签，首尾空白会被去除并去重，最多 8 个，每个不超过 32 个字符，不能含逗号或换行。",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "title",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "这条提示词的稳定 id；已存在时为已有那条的 id。"
+        },
+        "path": {
+          "type": "string",
+          "description": "prompts.json 的绝对路径。"
+        },
+        "appended": {
+          "type": "boolean",
+          "description": "这次是否真的追加了；标题与正文都已存在时为 false，文件没有改动。"
+        },
+        "total": {
+          "type": "integer",
+          "description": "调用后 prompts.json 里的提示词总数。"
+        }
+      },
+      "required": [
+        "id",
+        "path",
+        "appended",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    "errors": [
+      {
+        "codeName": "PROMPT_INVALID",
+        "description": "提示词未通过校验，prompts.json 保持不变"
+      },
+      {
+        "codeName": "PROMPTS_FILE_BROKEN",
+        "description": "现有 prompts.json 读不到或格式错，为避免覆盖已有内容，没有写入"
+      },
+      {
+        "codeName": "PROMPTS_FILE_TOO_LARGE",
+        "description": "追加后 prompts.json 会超过 1 MiB 上限，没有写入"
+      },
+      {
+        "codeName": "PROMPTS_WRITE_FAILED",
+        "description": "prompts.json 写入失败，已有内容保持不变"
+      }
+    ]
+  }
+}

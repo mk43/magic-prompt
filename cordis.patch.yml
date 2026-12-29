@@ -1,0 +1,4 @@
+# Magic Prompt bundle: Host routes and agent tools plus the Web composer panel.
+- insert:
+    - id: magic-prompt
+      name: 'magic-prompt'

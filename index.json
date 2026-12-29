@@ -23,6 +23,18 @@
       },
       "versions": [
         {
+          "version": "1.0.1",
+          "publishTimestamp": 1798522348,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/mk43/magic-prompt",
+            "commit": "270a1c3ce90d883740168d29776d038137f93765"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.3"
+          }
+        },
+        {
           "version": "1.0.0",
           "publishTimestamp": 1798521650,
           "source": {

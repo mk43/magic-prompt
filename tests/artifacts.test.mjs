@@ -276,7 +276,7 @@ describe('包清单', () => {
 
     assert.match(pkg.engines.dsh, /^\^\d+\.\d+\.\d+/)
     assert.equal(pkg.dependencies, undefined, '运行时不应有依赖')
-    assert.ok(pkg.peerDependencies['@deepseek-ai/cordis'])
+    assert.equal(pkg.peerDependencies, undefined, '插件不导入宿主包，不声明 peer 依赖')
     assert.equal(pkg.license, 'MIT')
     assert.ok(existsSync(join(root, 'LICENSE')))
   })

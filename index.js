@@ -1,4 +1,4 @@
-// magic-prompt 1.0.0：由 scripts/build.mjs 生成，请勿手改。
+// magic-prompt 1.0.1：由 scripts/build.mjs 生成，请勿手改。
 
 // src/shared/agent.ts
 var InvalidInputError = class extends Error {

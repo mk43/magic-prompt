@@ -1,6 +1,6 @@
 {
   "name": "magic-prompt",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Magic Prompt for DeepSeek Harness: a composer-side prompt panel with your own, shared and refreshed prompts, one-click quick inputs, and usage stats.",
   "keywords": [
     "dsh-plugin",
@@ -40,12 +40,6 @@
     "typecheck": "tsc --noEmit -p tsconfig.host.json && tsc --noEmit -p tsconfig.client.json",
     "test": "node --test",
     "check": "npm run typecheck && npm test && npm run build"
-  },
-  "peerDependencies": {
-    "@deepseek-ai/cordis": "*",
-    "@deepseek-ai/dsh-client-ui-conversation": "*",
-    "@deepseek-ai/dsh-host-webserver": "*",
-    "@deepseek-ai/dsh-tools": "*"
   },
   "devDependencies": {
     "@types/node": "22.20.0",

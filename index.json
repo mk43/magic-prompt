@@ -23,36 +23,12 @@
       },
       "versions": [
         {
-          "version": "1.1.0",
-          "publishTimestamp": 1798533458,
+          "version": "0.0.1",
+          "publishTimestamp": 1798632957,
           "source": {
             "type": "git",
             "url": "https://github.com/mk43/magic-prompt",
-            "commit": "e3c83980cbc6f198c632ecf2fa74321e08c98b9e"
-          },
-          "engines": {
-            "dsh": "^0.3.0-rc.3"
-          }
-        },
-        {
-          "version": "1.0.1",
-          "publishTimestamp": 1798522348,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/mk43/magic-prompt",
-            "commit": "270a1c3ce90d883740168d29776d038137f93765"
-          },
-          "engines": {
-            "dsh": "^0.3.0-rc.3"
-          }
-        },
-        {
-          "version": "1.0.0",
-          "publishTimestamp": 1798521650,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/mk43/magic-prompt",
-            "commit": "77474f3dd93081a6dc7090664848c3db457796dd"
+            "commit": "b6d651576628c2dd6786962ebeece7e9db22e13e"
           },
           "engines": {
             "dsh": "^0.3.0-rc.3"
